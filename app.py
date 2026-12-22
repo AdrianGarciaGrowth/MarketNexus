@@ -42,9 +42,16 @@ RATE = defaultdict(list)
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+class ManagedConnection(sqlite3.Connection):
+    def __exit__(self, *args):
+        try:
+            return super().__exit__(*args)
+        finally:
+            self.close()
+
 def db():
     DB.parent.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(DB, timeout=10)
+    c = sqlite3.connect(DB, timeout=10, factory=ManagedConnection)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
     return c
@@ -52,7 +59,7 @@ def db():
 def init():
     with db() as c:
         c.executescript("""
-        PRAGMA journal_mode=WAL;
+        PRAGMA journal_mode=DELETE;
         CREATE TABLE IF NOT EXISTS leads (
             id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
             country TEXT NOT NULL, lang TEXT NOT NULL, experience TEXT NOT NULL,
