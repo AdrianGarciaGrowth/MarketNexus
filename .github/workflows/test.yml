@@ -18,3 +18,4 @@ jobs:
           node --check static/public.js
           node --check static/admin.js
           node --check static/preferences.js
+          node --check static/event.js

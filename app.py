@@ -70,6 +70,11 @@ def init():
             created TEXT NOT NULL, updated TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
             unsubscribe_token TEXT NOT NULL UNIQUE, confirmed INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS webinar(
+            lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+            token TEXT UNIQUE NOT NULL, registered TEXT NOT NULL, verified TEXT,
+            source TEXT, campaign TEXT, interests TEXT, policy TEXT);
+        CREATE TABLE IF NOT EXISTS event_settings(id INTEGER PRIMARY KEY, starts TEXT, room TEXT);
         CREATE TABLE IF NOT EXISTS suppressed(email_hash TEXT PRIMARY KEY, created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS outbox(
             id INTEGER PRIMARY KEY, lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
@@ -101,20 +106,80 @@ def valid_lead(d):
 
 def digest(email): return hashlib.sha256(email.encode()).hexdigest()
 
-def capture(d):
+def capture(d, webinar=False):
     email,name,country,lang,experience,topics = valid_lead(d)
     optin = d.get("email_optin") is True
     stamp = now()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         if c.execute("SELECT 1 FROM suppressed WHERE email_hash=?",(digest(email),)).fetchone(): return
-        if c.execute("SELECT 1 FROM leads WHERE email=?",(email,)).fetchone(): return
+        existing=c.execute("SELECT id FROM leads WHERE email=?",(email,)).fetchone()
+        if existing:
+            if webinar: enroll(c,existing["id"],stamp,d,topics)
+            return
         i=secrets.token_urlsafe(16)
         token=secrets.token_urlsafe(32)
         c.execute("""INSERT INTO leads(id,email,name,country,lang,experience,topics,source,campaign,consent,email_optin,consent_at,consent_version,score,created,updated,unsubscribe_token)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(i,email,name,country,lang,experience,json.dumps(topics),str(d.get("source","direct"))[:80],str(d.get("campaign",""))[:100],1,int(optin),stamp,"2026-12-22/v1",score(experience,topics,optin),stamp,stamp,token))
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(i,email,name,country,lang,experience,json.dumps(topics),str(d.get("source","direct"))[:80],str(d.get("campaign",""))[:100],1,int(optin),stamp,"event-v1" if webinar else "2026-12-22/v1",score(experience,topics,optin),stamp,stamp,token))
+        if webinar: enroll(c,i,stamp,d,topics)
         if optin:
             c.execute("INSERT INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(i,"confirm",stamp,stamp))
+
+def enroll(c,i,stamp,d,topics):
+    added=c.execute("INSERT OR IGNORE INTO webinar VALUES(?,?,?,NULL,?,?,?,?)",
+        (i,secrets.token_urlsafe(32),stamp,str(d.get("source","direct"))[:80],
+        str(d.get("campaign",""))[:100],json.dumps(topics),"masterclass-v1")).rowcount
+    if added:
+        c.execute("UPDATE leads SET updated=? WHERE id=?",(stamp,i))
+        c.execute("INSERT INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(i,"event_verify",stamp,stamp))
+
+def schedule(c,i):
+    event=c.execute("SELECT * FROM event_settings WHERE id=1").fetchone()
+    if not event or event["starts"]<=now(): return
+    start=datetime.fromisoformat(event["starts"])
+    for kind,hours in [("event_access",0),("event_day",24),("event_hour",1)]:
+        due=(start-timedelta(hours=hours)).isoformat(timespec="seconds") if hours else now()
+        if hours and due<=now(): continue
+        c.execute("INSERT OR IGNORE INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(i,kind,due,now()))
+
+def event_preferences(token,action):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT * FROM webinar WHERE token=?",(token,)).fetchone()
+        if not row: return False
+        i=row["lead_id"]
+        if action=="confirm":
+            if not row["verified"]:
+                c.execute("UPDATE webinar SET verified=? WHERE lead_id=?",(now(),i))
+                schedule(c,i)
+        elif action=="unsubscribe":
+            c.execute("DELETE FROM outbox WHERE lead_id=? AND kind LIKE 'event_%'",(i,))
+            c.execute("DELETE FROM webinar WHERE lead_id=?",(i,))
+            c.execute("DELETE FROM leads WHERE id=? AND consent_version='event-v1' AND email_optin=0",(i,))
+        else: raise ValueError()
+        return True
+
+def set_event(d):
+    start=datetime.fromisoformat(d["starts"])
+    room=d["room"].strip()
+    if not start.tzinfo or start<=datetime.now(timezone.utc) or not re.fullmatch(r"https://[A-Za-z0-9.-]+/[^\s]+",room): raise ValueError()
+    stamp=start.astimezone(timezone.utc).isoformat(timespec="seconds")
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        old=c.execute("SELECT starts,room FROM event_settings WHERE id=1").fetchone()
+        if old and tuple(old)==(stamp,room): return
+        c.execute("INSERT OR REPLACE INTO event_settings VALUES(1,?,?)",(stamp,room))
+        c.execute("DELETE FROM outbox WHERE kind IN ('event_access','event_hour','event_day')")
+        for r in c.execute("SELECT lead_id FROM webinar WHERE verified IS NOT NULL").fetchall(): schedule(c,r[0])
+
+def event_message(r):
+    pref=BASE_URL+"/preferences?event=1&token="+r["event_token"]
+    if r["kind"]=="event_verify":
+        return "Confirma tu inscripción a la masterclass", "Confirma tu lugar en Trading desde cero. Si no lo solicitaste, ignora este mensaje.",pref,pref
+    with db() as c: event=c.execute("SELECT * FROM event_settings WHERE id=1").fetchone()
+    if not event or event["starts"]<=now(): return None
+    when=datetime.fromisoformat(event["starts"]).astimezone(timezone(timedelta(hours=-5))).strftime("%d/%m/%Y a las %H:%M")
+    return "Masterclass en vivo | Trading desde cero", "Tu clase gratuita será el "+when+" (hora de Bogotá, UTC-5). Enlace de acceso:",event["room"],pref
 
 def revoke(token):
     with db() as c:
@@ -122,7 +187,7 @@ def revoke(token):
         if row:
             c.execute("INSERT OR IGNORE INTO suppressed VALUES(?,?)",(digest(row["email"]),now()))
             c.execute("UPDATE leads SET email_optin=0,confirmed=0,updated=? WHERE id=?",(now(),row["id"]))
-            c.execute("UPDATE outbox SET state='cancelled',updated=? WHERE lead_id=? AND state IN ('pending','sending')",(now(),row["id"]))
+            c.execute("UPDATE outbox SET state='cancelled',updated=? WHERE lead_id=? AND kind NOT LIKE 'event_%' AND state IN ('pending','sending')",(now(),row["id"]))
 
 def confirm(token):
     with db() as c:
@@ -152,16 +217,23 @@ def send_due(max_daily=50):
     with db() as c:
         today=now()[:10]
         remaining=max(0,max_daily-c.execute("SELECT count(*) FROM outbox WHERE state='sent' AND substr(updated,1,10)=?",(today,)).fetchone()[0])
-        rows=c.execute("""SELECT o.id AS oid,o.kind,l.* FROM outbox o JOIN leads l ON l.id=o.lead_id
-        WHERE o.state='pending' AND o.due<=? AND l.email_optin=1 AND (o.kind='confirm' OR l.confirmed=1) ORDER BY o.due LIMIT ?""",(now(),remaining)).fetchall()
+        rows=c.execute("""SELECT o.id AS oid,o.kind,l.*,w.token AS event_token FROM outbox o JOIN leads l ON l.id=o.lead_id LEFT JOIN webinar w ON w.lead_id=l.id
+        WHERE o.state='pending' AND o.due<=? AND ((o.kind NOT LIKE 'event_%' AND l.email_optin=1 AND (o.kind='confirm' OR l.confirmed=1)) OR (o.kind LIKE 'event_%' AND w.token IS NOT NULL AND ((o.kind='event_verify' AND w.verified IS NULL) OR (o.kind!='event_verify' AND w.verified IS NOT NULL)))) ORDER BY o.due LIMIT ?""",(now(),remaining)).fetchall()
     for r in rows:
         # Claim atomically; uncertain deliveries stay 'sending' for manual inspection.
         with db() as c:
-            n=c.execute("UPDATE outbox SET state='sending',updated=? WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM leads WHERE id=? AND email_optin=1)",(now(),r["oid"],r["id"])).rowcount
+            n=c.execute("UPDATE outbox SET state='sending',updated=? WHERE id=? AND state='pending' AND (kind LIKE 'event_%' OR EXISTS(SELECT 1 FROM leads WHERE id=? AND email_optin=1))",(now(),r["oid"],r["id"])).rowcount
         if not n: continue
-        subj,body=COPY[r["lang"]][r["kind"]]
-        unsub=f"{BASE_URL}/preferences?token={r['unsubscribe_token']}"
-        href=unsub if r["kind"]=="confirm" else BASE_URL
+        if r["kind"].startswith("event_"):
+            parts=event_message(r)
+            if not parts:
+                with db() as c: c.execute("UPDATE outbox SET state='expired' WHERE id=?",(r["oid"],))
+                continue
+            subj,body,href,unsub=parts
+        else:
+            subj,body=COPY[r["lang"]][r["kind"]]
+            unsub=f"{BASE_URL}/preferences?token={r['unsubscribe_token']}"
+            href=unsub if r["kind"]=="confirm" else BASE_URL
         msg=EmailMessage()
         msg["From"]=SMTP_USER
         msg["To"]=r["email"]
@@ -223,12 +295,20 @@ class Handler(BaseHTTPRequestHandler):
         return True
     def do_GET(self):
         p=urlsplit(self.path).path
+        if p=="/api/event":
+            with db() as c:
+                row=c.execute("SELECT starts FROM event_settings WHERE id=1").fetchone()
+                return self.response(200,{"starts":row[0] if row else None,"open":bool(EMAIL_ENABLED and (not row or row[0]>now())),"controller":CONTROLLER,"contact":CONTACT})
         if p=="/api/config":
             return self.response(200,{"live":LIVE,"controller":CONTROLLER,"contact":CONTACT,"email":EMAIL_ENABLED})
         if p=="/api/admin/session": return self.response(200,{"authenticated":self.auth()})
         if p.startswith("/api/admin/"):
             if not self.guard(): return
             with db() as c:
+                if p=="/api/admin/event":
+                    event=c.execute("SELECT * FROM event_settings").fetchone()
+                    rows=c.execute("SELECT l.name,l.email,l.country,w.registered,w.verified,w.interests,w.source,w.campaign FROM webinar w JOIN leads l ON l.id=w.lead_id ORDER BY w.registered DESC")
+                    return self.response(200,{"event":dict(event) if event else None,"rows":[dict(r) for r in rows]})
                 if p=="/api/admin/leads":
                     leads=[dict(r) for r in c.execute("SELECT id,name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,created,notes FROM leads ORDER BY created DESC")]
                     return self.response(200,{"leads":leads})
@@ -241,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                     buf=io.StringIO(); w=csv.writer(buf); w.writerow([d[0] for d in rows.description]); w.writerows([[csv_safe(x) for x in row] for row in rows])
                     return self.response(200,buf.getvalue().encode("utf-8-sig"),"text/csv; charset=utf-8",{"Content-Disposition":"attachment; filename=marketnexus-leads.csv"})
             return self.response(404,{"error":"No encontrado."})
-        files={"/":"index.html","/admin":"admin.html","/preferences":"preferences.html","/style.css":"style.css","/public.js":"public.js","/admin.js":"admin.js","/preferences.js":"preferences.js","/resources.csv":"resources.csv","/guide.txt":"guide.txt"}
+        files={"/masterclass":"masterclass.html","/event.js":"event.js","/event.css":"event.css","/":"index.html","/admin":"admin.html","/preferences":"preferences.html","/style.css":"style.css","/public.js":"public.js","/admin.js":"admin.js","/preferences.js":"preferences.js","/resources.csv":"resources.csv","/guide.txt":"guide.txt"}
         if p in files:
             f=ROOT/"static"/files[p]
             typ=mimetypes.guess_type(f.name)[0] or "application/octet-stream"
@@ -254,6 +334,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             d=self.body()
             if not isinstance(d,dict): raise ValueError("Formato inválido.")
+            if p=="/api/event":
+                if not EMAIL_ENABLED: return self.response(503,{"error":"Inscripciones cerradas"})
+                if not self.rate("event",12,3600): return self.response(429,{"error":"Intenta más tarde"})
+                with db() as c:
+                    if c.execute("SELECT 1 FROM event_settings WHERE starts<=?",(now(),)).fetchone(): return self.response(409,{"error":"Evento cerrado"})
+                if d.get("event") is not True: raise ValueError()
+                if not d.get("website"): capture({**d,"lang":"es","email_optin":False},webinar=True)
+                return self.response(200,{"ok":True})
             if p=="/api/register":
                 if not LIVE: return self.response(503,{"error":"El registro aún no está habilitado."})
                 if not self.rate("register",12,3600): return self.response(429,{"error":"Intenta más tarde."})
@@ -262,6 +350,9 @@ class Handler(BaseHTTPRequestHandler):
             if p=="/api/preferences":
                 if not self.rate("preferences",30,3600): return self.response(429,{"error":"Intenta más tarde."})
                 token=str(d.get("token",""))[:100]
+                if d.get("event") is True:
+                    ok=event_preferences(token,d.get("action"))
+                    return self.response(200 if ok else 400,{"ok":ok})
                 if d.get("action")=="confirm": confirm(token)
                 elif d.get("action")=="unsubscribe": revoke(token)
                 else: raise ValueError("Acción inválida.")
@@ -279,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
             if p=="/api/admin/logout":
                 c=SimpleCookie(self.headers.get("Cookie","")); SESSIONS.pop(c["mn_session"].value,None)
                 return self.response(200,{"ok":True},extra={"Set-Cookie":"mn_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if p=="/api/admin/event":
+                set_event(d)
+                return self.response(200,{"ok":True})
             if p=="/api/admin/run-email":
                 prune(); return self.response(200,send_due())
             with db() as c:
@@ -316,3 +410,4 @@ if __name__=="__main__":
         threading.Thread(target=worker,daemon=True).start()
         print(f"MarketNexus on {BASE_URL} (capture={LIVE}, email={EMAIL_ENABLED})")
         ThreadingHTTPServer((os.getenv("BIND","127.0.0.1"),PORT),Handler).serve_forever()
+

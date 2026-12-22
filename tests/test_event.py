@@ -1,0 +1,34 @@
+import app
+from test_app import AppTests as Base
+from unittest.mock import patch
+import unittest
+del Base
+import test_app
+
+class EventTests(unittest.TestCase):
+    setUp=test_app.AppTests.setUp
+    tearDown=test_app.AppTests.tearDown
+    request=test_app.AppTests.request
+    lead=test_app.AppTests.lead
+    login=test_app.AppTests.login
+    def test_class(self):
+        d={**self.lead(),"event":True}
+        self.assertEqual(self.request("/masterclass")[0],200)
+        self.assertEqual(self.request("/api/admin/event")[0],401)
+        self.assertEqual(self.request("/api/event",d)[0],503)
+        with patch.object(app,"EMAIL_ENABLED",True),patch.object(app.smtplib,"SMTP") as smtp,patch.object(app,"SMTP_USER","sender@example.com"):
+            for _ in range(2): self.assertEqual(self.request("/api/event",d)[0],200)
+            self.assertEqual(app.send_due()["sent"],1)
+            with app.db() as c:
+                token=c.execute("select token from webinar").fetchone()[0]
+                self.assertEqual(c.execute("select email_optin from leads").fetchone()[0],0)
+            self.assertTrue(app.event_preferences(token,"confirm"))
+            self.login()
+            settings={"starts":"2099-12-01T16:00:00-05:00","room":"https://example.org/private-room"}
+            for _ in range(2): self.assertEqual(self.request("/api/admin/event",settings)[0],200)
+            self.assertNotIn(b"private-room",self.request("/api/event")[1])
+            self.assertEqual(app.send_due()["sent"],1)
+            self.assertIn("private-room",smtp.return_value.__enter__.return_value.send_message.call_args.args[0].get_content())
+            with app.db() as c:self.assertEqual(c.execute("select count(*) from outbox where state='pending'").fetchone()[0],2)
+            app.event_preferences(token,"unsubscribe")
+            with app.db() as c:self.assertEqual(c.execute("select count(*) from webinar").fetchone()[0],0)

@@ -21,7 +21,7 @@ function renderLeads(){let q=$("#search").value.toLowerCase(),st=$("#stageFilter
 function edit(l){current=l;$("#editName").textContent=l.name;$("#editDetails").textContent=l.email+" · "+(names.of(l.country)||l.country)+" · "+topicList(l).join(", ");$("#editForm").elements.stage.value=l.stage;$("#editForm").elements.notes.value=l.notes;$("#edit").classList.remove("hide")}
 $("#closeEdit").onclick=()=>$("#edit").classList.add("hide");$("#editForm").onsubmit=async e=>{e.preventDefault();try{await api("/api/admin/lead",{id:current.id,stage:e.target.elements.stage.value,notes:e.target.elements.notes.value});$("#edit").classList.add("hide");refresh()}catch(e){error(e)}};
 $("#deleteLead").onclick=async()=>{if(!current||!confirm("¿Eliminar permanentemente los datos de este registro y bloquear sus correos futuros?"))return;try{await api("/api/admin/delete",{id:current.id});$("#edit").classList.add("hide");refresh()}catch(e){error(e)}};
-function campaign(){let u=new URL("/",location.origin);u.searchParams.set("utm_source",$("#utmSource").value);u.searchParams.set("utm_campaign",$("#utmCampaign").value||"educacion");u.searchParams.set("lang",$("#utmLang").value);$("#campaignUrl").textContent=u.href;return u.href}
+function campaign(){let u=new URL($("#utmLang").value==="es"?"/masterclass":"/",location.origin);u.searchParams.set("utm_source",$("#utmSource").value);u.searchParams.set("utm_campaign",$("#utmCampaign").value||"educacion");u.searchParams.set("lang",$("#utmLang").value);$("#campaignUrl").textContent=u.href;return u.href}
 ["#utmSource","#utmCampaign","#utmLang"].forEach(s=>$(s).oninput=campaign);campaign();$("#copyLink").onclick=async()=>{try{await navigator.clipboard.writeText(campaign());$("#copyLink").textContent="Copiado"}catch{error(new Error("Copia el enlace visible manualmente."))}};
 function radar(){let q=[ $("#radTopic").value,$("#radQuery").value,$("#radCountry").value].filter(Boolean).join(" "),enc=encodeURIComponent(q),lang=$("#radLang").value;let links=[["Reddit","https://www.reddit.com/search/?q="+enc],["YouTube","https://www.youtube.com/results?search_query="+enc],["Google","https://www.google.com/search?q="+enc+"&hl="+lang],["Google Trends","https://trends.google.com/trends/explore?q="+enc+"&hl="+lang],["LinkedIn","https://www.linkedin.com/search/results/content/?keywords="+enc],["TikTok","https://www.tiktok.com/search?q="+enc]];$("#radLinks").replaceChildren(...links.map(([title,href])=>{let a=el("a",title+" ↗","card");a.href=href;a.target="_blank";a.rel="noopener noreferrer";return a}))}$("#radGenerate").onclick=radar;radar();
 const topicMap={"Gestión del riesgo":["Risk management","Gestão de risco"],"Forex":["Forex","Forex"],"Acciones":["Stocks","Ações"],"Opciones":["Options","Opções"],"Trading automatizado":["Automated trading","Trading automatizado"],"Marca personal":["Personal branding","Marca pessoal"],"Marketing multinivel":["Network marketing","Marketing multinível"]};
@@ -33,3 +33,23 @@ $("#cancelEdit").onclick=resetContent;f.onsubmit=async e=>{e.preventDefault();tr
 async function refreshContent(){content=(await api("/api/admin/content")).items;let list=$("#contentList");list.replaceChildren();if(!content.length)list.append(el("p","No hay contenido planificado todavía."));content.forEach(x=>{let c=el("div",undefined,"card content-item"),head=el("div",undefined,"row-between"),b=el("button","Editar","secondary small");b.onclick=()=>{editingContent=x.id;["title","channel","lang","body","date","status"].forEach(k=>f.elements[k].value=x[k]);$("#cancelEdit").classList.remove("hide");f.scrollIntoView({behavior:"smooth"})};head.append(el("strong",x.title),b);c.append(head,el("small",x.date+" · "+x.channel+" · "+x.lang+" · "+x.status),el("p",x.body));list.append(c)})}
 async function refreshEmail(){let result=await api("/api/admin/outbox");$("#mailStatus").textContent=result.enabled?"Proveedor configurado: procesa confirmaciones y secuencias educativas.":"Correo desactivado: configura SMTP y URL HTTPS. No se enviarán mensajes.";let body=$("#mailRows");body.replaceChildren();for(let x of result.items){let tr=el("tr");[x.email,x.kind,x.due,x.state].forEach(v=>tr.append(el("td",v)));body.append(tr)}if(!result.items.length){let tr=el("tr"),td=el("td","No hay mensajes en cola.");td.colSpan=4;tr.append(td);body.append(tr)}}
 $("#refreshEmail").onclick=()=>refreshEmail().catch(error);$("#runEmail").onclick=async()=>{try{let r=await api("/api/admin/run-email",{});$("#error").textContent=r.enabled?"Mensajes procesados: "+r.sent:"El correo está desactivado.";refreshEmail()}catch(e){error(e)}};
+
+const scheduleForm=$('#schedule');
+async function eventList(){
+ const {rows,event}=await api('/api/admin/event');
+ if(event){
+ scheduleForm.elements.starts.value=new Date(Date.parse(event.starts)-18000000).toISOString().slice(0,16);
+ scheduleForm.elements.room.value=event.room;
+ }
+ $('#eventCount').textContent=rows.length+' registros · '+rows.filter(r=>r.verified).length+' confirmados';
+ $('#eventRows').replaceChildren(...rows.map(r=>{
+ const tr=el('tr');
+ [r.name,r.email,r.country,r.verified?'Confirmado':'Pendiente',JSON.parse(r.interests).map(t=>labels[t]).join(', '),r.source,r.campaign].forEach(v=>tr.append(el('td',v)));
+ return tr;
+ }));
+}
+for(const b of [$('#reloadEvent'),$('[data-page="event"]')])b.addEventListener('click',()=>eventList().catch(error));
+scheduleForm.onsubmit=async e=>{
+ e.preventDefault();
+ try{await api('/api/admin/event',{starts:scheduleForm.elements.starts.value+':00-05:00',room:scheduleForm.elements.room.value});$('#error').textContent='Fecha y sala guardadas. Revisa la cola de avisos.';await eventList();await refreshEmail()}catch(e){error(e)}
+};
