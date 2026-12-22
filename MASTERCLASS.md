@@ -18,3 +18,7 @@ La ruta /masterclass presenta la clase en español y permite apuntarse antes de 
 - 10 minutos para ilustrar una variación de precio en una simulación.
 - 10 minutos para revisar costos, pérdidas y limitaciones de una estrategia automatizada.
 - 10 minutos de preguntas. Evitar promesas de resultados y recomendaciones personalizadas.
+
+## Alternativa gratuita con Google Apps Script
+
+En PythonAnywhere, deja ENABLE_EMAIL=false para evitar el envío por SMTP. Define CONTROLLER_NAME, ENABLE_CAPTURE=true, BASE_URL con HTTPS y EVENT_KEY con un secreto privado aleatorio de al menos 32 caracteres. Usa un proyecto privado de Google Apps Script en la cuenta remitente, copia google/MarketNexus.gs y crea la propiedad de secuencia de comandos EVENT_KEY con ese mismo valor. Nunca subas el secreto a GitHub. Ejecuta instalar una vez y autoriza el proyecto. El activador comprueba la cola cada diez minutos y envía solo avisos de la clase. Si no hay cuota o pasan 30 minutos sin conexión, el formulario de la clase se desactiva. El panel de automatizaciones muestra el estado de SMTP por separado. Los correos en sending pendientes de confirmación requieren revisión antes de cualquier reintento. No se crea una segunda copia de datos en Sheets.

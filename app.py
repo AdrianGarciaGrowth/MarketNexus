@@ -33,6 +33,15 @@ SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_USER = os.getenv("SMTP_USER", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 EMAIL_ENABLED = os.getenv("ENABLE_EMAIL", "false").lower() == "true" and bool(SMTP_HOST and SMTP_USER and SMTP_PASSWORD and SECURE and LIVE)
+EVENT_KEY=os.getenv("EVENT_KEY","")
+
+def event_ready():
+    if EMAIL_ENABLED: return True
+    if not (LIVE and SECURE and len(EVENT_KEY)>=32): return False
+    with db() as c:
+        row=c.execute("SELECT stamp FROM worker_health WHERE id=1").fetchone()
+        return bool(row and time.time()-row[0]<1800)
+
 LANGS = {"es", "en", "pt"}
 TOPICS = {"forex", "stocks", "options", "automation", "technical", "brand", "business"}
 STAGES = {"new", "engaged", "requested", "closed", "archived"}
@@ -70,6 +79,7 @@ def init():
             created TEXT NOT NULL, updated TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
             unsubscribe_token TEXT NOT NULL UNIQUE, confirmed INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS worker_health(id INTEGER PRIMARY KEY, stamp REAL);
         CREATE TABLE IF NOT EXISTS webinar(
             lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
             token TEXT UNIQUE NOT NULL, registered TEXT NOT NULL, verified TEXT,
@@ -98,7 +108,7 @@ def valid_lead(d):
     lang = d.get("lang")
     experience = d.get("experience")
     topics = d.get("topics")
-    if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", email) or len(email)>254 or any(ord(ch)<32 for ch in email): raise ValueError("Correo inválido.")
+    if any(x in email for x in ",;") or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", email) or len(email)>254 or any(ord(ch)<32 for ch in email): raise ValueError("Correo inválido.")
     if not name or len(name)>100 or not re.fullmatch(r"[A-Z]{2}", country) or lang not in LANGS or experience not in {"beginner","intermediate","advanced"}: raise ValueError("Completa los datos requeridos.")
     if not isinstance(topics,list) or not topics or any(t not in TOPICS for t in topics): raise ValueError("Selecciona tus intereses.")
     if d.get("consent") is not True or d.get("adult") is not True: raise ValueError("Se requiere mayoría de edad y autorización de datos.")
@@ -253,6 +263,39 @@ def send_due(max_daily=50):
         sent+=1
     return {"sent":sent,"enabled":True}
 
+def worker_request(d):
+
+    action=d.get("action")
+    if action=="check": return {"ok":True}
+    if action=="heartbeat":
+        quota=int(d["quota"])
+        prune()
+        with db() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS worker_health(id INTEGER PRIMARY KEY, stamp REAL)")
+            c.execute("INSERT OR REPLACE INTO worker_health VALUES(1,?)",(time.time() if quota>0 else 0,))
+        return {"ok":True}
+    if not LIVE or EMAIL_ENABLED: return {}
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if action=="sent":
+            c.execute("UPDATE outbox SET state='sent',updated=? WHERE kind LIKE 'event_%' AND id=? AND state='sending' AND updated=?",(now(),int(d["id"]),d["claim"]))
+            return {"ok":True}
+        if action!="next": raise ValueError()
+        row=c.execute("""SELECT o.id AS oid,o.kind,l.email,w.token event_token
+          FROM outbox o JOIN leads l ON o.lead_id=l.id JOIN webinar w ON w.lead_id=l.id
+          WHERE o.state='pending' AND o.due<=? AND o.kind LIKE 'event_%'
+          AND ((o.kind='event_verify' AND w.verified IS NULL) OR
+               (o.kind!='event_verify' AND w.verified IS NOT NULL))
+          ORDER BY o.due,o.id LIMIT 1""",(now(),)).fetchone()
+        if not row:return {}
+        parts=event_message(row)
+        claim=datetime.now(timezone.utc).isoformat()
+        c.execute("UPDATE outbox SET state=?, updated=? WHERE id=?",("sending" if parts else "expired",claim,row["oid"]))
+        if not parts:return {}
+        subject,body,href,pref=parts
+        return dict(id=row["oid"],claim=claim,to=row["email"],subject=subject,
+            body="{}\n\n{}\n\nMarketNexus · {} · {}\nConfirmar o cancelar la inscripción: {}".format(body,href,CONTROLLER,CONTACT,pref))
+
 def csv_safe(value):
     val=str(value)
     return "'"+val if val.lstrip().startswith(("=","+","-","@")) or val.startswith(("\t","\r")) else val
@@ -298,9 +341,9 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/api/event":
             with db() as c:
                 row=c.execute("SELECT starts FROM event_settings WHERE id=1").fetchone()
-                return self.response(200,{"starts":row[0] if row else None,"open":bool(EMAIL_ENABLED and (not row or row[0]>now())),"controller":CONTROLLER,"contact":CONTACT})
+                return self.response(200,{"starts":row[0] if row else None,"open":bool(event_ready() and (not row or row[0]>now())),"controller":CONTROLLER,"contact":CONTACT})
         if p=="/api/config":
-            return self.response(200,{"live":LIVE,"controller":CONTROLLER,"contact":CONTACT,"email":EMAIL_ENABLED})
+            return self.response(200,{"live":LIVE and not EVENT_KEY,"controller":CONTROLLER,"contact":CONTACT,"email":EMAIL_ENABLED})
         if p=="/api/admin/session": return self.response(200,{"authenticated":self.auth()})
         if p.startswith("/api/admin/"):
             if not self.guard(): return
@@ -329,13 +372,21 @@ class Handler(BaseHTTPRequestHandler):
         return self.response(404,{"error":"No encontrado."})
     def do_POST(self):
         p=urlsplit(self.path).path
+        if p=="/api/event-worker":
+            key=self.headers.get("X-Event-Key","")
+            if not SECURE or len(EVENT_KEY)<32 or not hmac.compare_digest(key.encode(),EVENT_KEY.encode()):
+                return self.response(403,{"error":"Acceso restringido"})
+            try:
+                return self.response(200,worker_request(self.body()))
+            except (ValueError,TypeError,KeyError,AttributeError):
+                return self.response(400,{"error":"Solicitud inválida"})
         if self.headers.get("Origin")!=BASE_URL:
             return self.response(403,{"error":"Origen no autorizado."})
         try:
             d=self.body()
             if not isinstance(d,dict): raise ValueError("Formato inválido.")
             if p=="/api/event":
-                if not EMAIL_ENABLED: return self.response(503,{"error":"Inscripciones cerradas"})
+                if not event_ready(): return self.response(503,{"error":"Inscripciones cerradas"})
                 if not self.rate("event",12,3600): return self.response(429,{"error":"Intenta más tarde"})
                 with db() as c:
                     if c.execute("SELECT 1 FROM event_settings WHERE starts<=?",(now(),)).fetchone(): return self.response(409,{"error":"Evento cerrado"})
@@ -343,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not d.get("website"): capture({**d,"lang":"es","email_optin":False},webinar=True)
                 return self.response(200,{"ok":True})
             if p=="/api/register":
-                if not LIVE: return self.response(503,{"error":"El registro aún no está habilitado."})
+                if not LIVE or EVENT_KEY: return self.response(503,{"error":"El registro aún no está habilitado."})
                 if not self.rate("register",12,3600): return self.response(429,{"error":"Intenta más tarde."})
                 if d.get("website"): return self.response(200,{"ok":True})
                 capture(d); return self.response(200,{"ok":True})

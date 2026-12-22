@@ -32,3 +32,16 @@ class EventTests(unittest.TestCase):
             with app.db() as c:self.assertEqual(c.execute("select count(*) from outbox where state='pending'").fetchone()[0],2)
             app.event_preferences(token,"unsubscribe")
             with app.db() as c:self.assertEqual(c.execute("select count(*) from webinar").fetchone()[0],0)
+
+    def test_google(self):
+        with patch.object(app,'SECURE',True),patch.object(app,'EVENT_KEY','x'*40):
+            self.assertEqual(self.request('/api/event-worker',{'action':'next'})[0],403)
+            self.assertFalse(app.event_ready())
+            app.worker_request(dict(action='heartbeat',quota=5))
+            self.assertTrue(app.event_ready())
+            self.assertEqual(self.request('/api/event',{**self.lead(),'event':True})[0],200)
+            m=app.worker_request(dict(action='next'))
+            self.assertEqual(m['to'],'test@example.com')
+            self.assertFalse(app.worker_request(dict(action='next')))
+            app.worker_request(dict(action='sent',id=m['id'],claim=m['claim']))
+            with app.db() as c:self.assertEqual(c.execute('SELECT state FROM outbox').fetchone()[0],'sent')
