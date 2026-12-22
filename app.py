@@ -1,0 +1,311 @@
+"""MarketNexus — single-instance, SQLite-backed acquisition and CRM."""
+import csv
+import hashlib
+import hmac
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import smtplib
+import sqlite3
+import ssl
+import time
+from collections import defaultdict
+from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = Path(__file__).resolve().parent
+DB = Path(os.getenv("DATABASE_PATH", str(ROOT / "data" / "marketnexus.sqlite3")))
+PORT = int(os.getenv("PORT", "8080"))
+BASE_URL = os.getenv("BASE_URL", f"http://localhost:{PORT}").rstrip("/")
+PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+CONTROLLER = os.getenv("CONTROLLER_NAME", "")
+CONTACT = os.getenv("PRIVACY_EMAIL", "laboratoriodexito77@gmail.com")
+LIVE = os.getenv("ENABLE_CAPTURE", "false").lower() == "true" and bool(CONTROLLER)
+SECURE = BASE_URL.startswith("https://")
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+EMAIL_ENABLED = os.getenv("ENABLE_EMAIL", "false").lower() == "true" and bool(SMTP_HOST and SMTP_USER and SMTP_PASSWORD and SECURE and LIVE)
+LANGS = {"es", "en", "pt"}
+TOPICS = {"forex", "stocks", "options", "automation", "technical", "brand", "business"}
+STAGES = {"new", "engaged", "requested", "closed", "archived"}
+SESSIONS = {}
+RATE = defaultdict(list)
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+def db():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB, timeout=10)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    return c
+
+def init():
+    with db() as c:
+        c.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS leads (
+            id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+            country TEXT NOT NULL, lang TEXT NOT NULL, experience TEXT NOT NULL,
+            topics TEXT NOT NULL, source TEXT NOT NULL, campaign TEXT NOT NULL,
+            consent INTEGER NOT NULL, email_optin INTEGER NOT NULL,
+            consent_at TEXT NOT NULL, consent_version TEXT NOT NULL,
+            score INTEGER NOT NULL, stage TEXT NOT NULL DEFAULT 'new',
+            created TEXT NOT NULL, updated TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '',
+            unsubscribe_token TEXT NOT NULL UNIQUE, confirmed INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS suppressed(email_hash TEXT PRIMARY KEY, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS outbox(
+            id INTEGER PRIMARY KEY, lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL, due TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+            updated TEXT NOT NULL, UNIQUE(lead_id,kind)
+        );
+        CREATE TABLE IF NOT EXISTS content(
+            id INTEGER PRIMARY KEY, title TEXT NOT NULL, channel TEXT NOT NULL,
+            lang TEXT NOT NULL, body TEXT NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft'
+        );
+        """)
+
+def score(experience, topics, optin):
+    return min(100, {"beginner":10,"intermediate":20,"advanced":30}[experience]+min(40,10*len(topics)) + (20 if optin else 0))
+
+def valid_lead(d):
+    if not isinstance(d, dict): raise ValueError("Datos inválidos.")
+    email = str(d.get("email","")).strip().lower()
+    name = str(d.get("name","")).strip()
+    country = str(d.get("country","")).upper()
+    lang = d.get("lang")
+    experience = d.get("experience")
+    topics = d.get("topics")
+    if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", email) or len(email)>254 or any(ord(ch)<32 for ch in email): raise ValueError("Correo inválido.")
+    if not name or len(name)>100 or not re.fullmatch(r"[A-Z]{2}", country) or lang not in LANGS or experience not in {"beginner","intermediate","advanced"}: raise ValueError("Completa los datos requeridos.")
+    if not isinstance(topics,list) or not topics or any(t not in TOPICS for t in topics): raise ValueError("Selecciona tus intereses.")
+    if d.get("consent") is not True or d.get("adult") is not True: raise ValueError("Se requiere mayoría de edad y autorización de datos.")
+    return email,name,country,lang,experience,sorted(set(topics))
+
+def digest(email): return hashlib.sha256(email.encode()).hexdigest()
+
+def capture(d):
+    email,name,country,lang,experience,topics = valid_lead(d)
+    optin = d.get("email_optin") is True
+    stamp = now()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM suppressed WHERE email_hash=?",(digest(email),)).fetchone(): return
+        if c.execute("SELECT 1 FROM leads WHERE email=?",(email,)).fetchone(): return
+        i=secrets.token_urlsafe(16)
+        token=secrets.token_urlsafe(32)
+        c.execute("""INSERT INTO leads(id,email,name,country,lang,experience,topics,source,campaign,consent,email_optin,consent_at,consent_version,score,created,updated,unsubscribe_token)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(i,email,name,country,lang,experience,json.dumps(topics),str(d.get("source","direct"))[:80],str(d.get("campaign",""))[:100],1,int(optin),stamp,"2026-12-22/v1",score(experience,topics,optin),stamp,stamp,token))
+        if optin:
+            c.execute("INSERT INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(i,"confirm",stamp,stamp))
+
+def revoke(token):
+    with db() as c:
+        row=c.execute("SELECT id,email FROM leads WHERE unsubscribe_token=?",(token,)).fetchone()
+        if row:
+            c.execute("INSERT OR IGNORE INTO suppressed VALUES(?,?)",(digest(row["email"]),now()))
+            c.execute("UPDATE leads SET email_optin=0,confirmed=0,updated=? WHERE id=?",(now(),row["id"]))
+            c.execute("UPDATE outbox SET state='cancelled',updated=? WHERE lead_id=? AND state IN ('pending','sending')",(now(),row["id"]))
+
+def confirm(token):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT id,email_optin,confirmed FROM leads WHERE unsubscribe_token=?",(token,)).fetchone()
+        if not row or not row["email_optin"] or row["confirmed"]: return
+        c.execute("UPDATE leads SET confirmed=1,updated=? WHERE id=?",(now(),row["id"]))
+        for kind,days in [("welcome",0),("risk",2),("journal",5)]:
+            due=(datetime.now(timezone.utc)+timedelta(days=days)).isoformat(timespec="seconds")
+            c.execute("INSERT OR IGNORE INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(row["id"],kind,due,now()))
+
+COPY={
+"es":{"confirm":("Confirma tu suscripción","Solicitaste recibir recursos educativos de MarketNexus. Confirma solo si fuiste tú."),"welcome":("Bienvenido a MarketNexus","Explora nuestros recursos educativos gratuitos y el checklist de mercados."),"risk":("Conceptos de gestión de riesgo","Antes de operar, comprende las pérdidas posibles, el apalancamiento, los costos y el riesgo de cada instrumento."),"journal":("Tu diario de aprendizaje","Registra tus hipótesis y revisa tus decisiones sin necesidad de operar con dinero real.")},
+"en":{"confirm":("Confirm your subscription","You requested educational resources from MarketNexus. Confirm only if this was you."),"welcome":("Welcome to MarketNexus","Explore our free learning resources and market checklist."),"risk":("Risk management concepts","Understand possible losses, leverage, costs and instrument risk before trading."),"journal":("Your learning journal","Record your hypotheses and review decisions without trading real money.")},
+"pt":{"confirm":("Confirme sua inscrição","Você solicitou recursos educativos da MarketNexus. Confirme apenas se foi você."),"welcome":("Bem-vindo à MarketNexus","Explore nossos recursos educativos gratuitos."),"risk":("Conceitos de gestão de risco","Entenda perdas possíveis, alavancagem, custos e riscos dos instrumentos."),"journal":("Seu diário de aprendizagem","Registre hipóteses e revise decisões sem operar com dinheiro real.")}
+}
+
+def prune():
+    """Remove profiles inactive for 365 days; retain only suppression hashes."""
+    cutoff=(datetime.now(timezone.utc)-timedelta(days=365)).isoformat(timespec="seconds")
+    with db() as c:
+        return c.execute("DELETE FROM leads WHERE updated<?",(cutoff,)).rowcount
+
+def send_due(max_daily=50):
+    if not EMAIL_ENABLED: return {"sent":0,"enabled":False}
+    sent=0
+    with db() as c:
+        today=now()[:10]
+        remaining=max(0,max_daily-c.execute("SELECT count(*) FROM outbox WHERE state='sent' AND substr(updated,1,10)=?",(today,)).fetchone()[0])
+        rows=c.execute("""SELECT o.id AS oid,o.kind,l.* FROM outbox o JOIN leads l ON l.id=o.lead_id
+        WHERE o.state='pending' AND o.due<=? AND l.email_optin=1 AND (o.kind='confirm' OR l.confirmed=1) ORDER BY o.due LIMIT ?""",(now(),remaining)).fetchall()
+    for r in rows:
+        # Claim atomically; uncertain deliveries stay 'sending' for manual inspection.
+        with db() as c:
+            n=c.execute("UPDATE outbox SET state='sending',updated=? WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM leads WHERE id=? AND email_optin=1)",(now(),r["oid"],r["id"])).rowcount
+        if not n: continue
+        subj,body=COPY[r["lang"]][r["kind"]]
+        unsub=f"{BASE_URL}/preferences?token={r['unsubscribe_token']}"
+        href=unsub if r["kind"]=="confirm" else BASE_URL
+        msg=EmailMessage()
+        msg["From"]=SMTP_USER
+        msg["To"]=r["email"]
+        msg["Subject"]=subj
+        msg["List-Unsubscribe"]=f"<{unsub}>"
+        msg.set_content(f"{body}\n\n{href}\n\nMarketNexus — {CONTROLLER}\n{CONTACT}\nPreferences / Baja / Cancelar: {unsub}\n")
+        try:
+            with smtplib.SMTP(SMTP_HOST,int(os.getenv("SMTP_PORT","587")),timeout=20) as smtp:
+                smtp.ehlo()
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(SMTP_USER,SMTP_PASSWORD)
+                smtp.send_message(msg)
+        except Exception:
+            continue
+        with db() as c:
+            c.execute("UPDATE outbox SET state='sent',updated=? WHERE id=? AND state='sending'",(now(),r["oid"]))
+        sent+=1
+    return {"sent":sent,"enabled":True}
+
+def csv_safe(value):
+    val=str(value)
+    return "'"+val if val.lstrip().startswith(("=","+","-","@")) or val.startswith(("\t","\r")) else val
+
+class Handler(BaseHTTPRequestHandler):
+    server_version="MarketNexus"
+    def log_message(self, fmt,*args):
+        # Avoid leaking email, tokens or request query strings.
+        pass
+    def response(self, status, data, typ="application/json; charset=utf-8", extra=None):
+        if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status)
+        for k,v in {"Content-Type":typ,"Content-Length":str(len(data)),"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'","Permissions-Policy":"camera=(), microphone=(), geolocation=()"}.items(): self.send_header(k,v)
+        for k,v in (extra or {}).items(): self.send_header(k,v)
+        self.end_headers()
+        self.wfile.write(data)
+    def auth(self):
+        try:
+            cookie=SimpleCookie(self.headers.get("Cookie",""))
+            token=cookie["mn_session"].value
+            return SESSIONS.get(token,0)>time.time()
+        except (KeyError,ValueError): return False
+    def body(self):
+        length=int(self.headers.get("Content-Length","0"))
+        if not 0<length<=32768 or not self.headers.get("Content-Type","").startswith("application/json"): raise ValueError("Formato inválido.")
+        return json.loads(self.rfile.read(length))
+    def rate(self,key,max_n,window):
+        t=time.time()
+        for k,v in list(RATE.items()):
+            if not v or v[-1]<t-3600: RATE.pop(k,None)
+        k=(key,self.client_address[0])
+        RATE[k]=[x for x in RATE[k] if x>t-window]
+        if len(RATE[k])>=max_n: return False
+        RATE[k].append(t)
+        return True
+    def guard(self):
+        if not self.auth():
+            self.response(401,{"error":"Inicia sesión."})
+            return False
+        return True
+    def do_GET(self):
+        p=urlsplit(self.path).path
+        if p=="/api/config":
+            return self.response(200,{"live":LIVE,"controller":CONTROLLER,"contact":CONTACT,"email":EMAIL_ENABLED})
+        if p=="/api/admin/session": return self.response(200,{"authenticated":self.auth()})
+        if p.startswith("/api/admin/"):
+            if not self.guard(): return
+            with db() as c:
+                if p=="/api/admin/leads":
+                    leads=[dict(r) for r in c.execute("SELECT id,name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,created,notes FROM leads ORDER BY created DESC")]
+                    return self.response(200,{"leads":leads})
+                if p=="/api/admin/content":
+                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT * FROM content ORDER BY date,id")]})
+                if p=="/api/admin/outbox":
+                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT o.id,l.email,o.kind,o.due,o.state FROM outbox o JOIN leads l ON l.id=o.lead_id ORDER BY o.due DESC LIMIT 500")],"enabled":EMAIL_ENABLED})
+                if p=="/api/admin/export":
+                    rows=c.execute("SELECT name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,consent_at,consent_version,created,notes FROM leads ORDER BY created DESC")
+                    buf=io.StringIO(); w=csv.writer(buf); w.writerow([d[0] for d in rows.description]); w.writerows([[csv_safe(x) for x in row] for row in rows])
+                    return self.response(200,buf.getvalue().encode("utf-8-sig"),"text/csv; charset=utf-8",{"Content-Disposition":"attachment; filename=marketnexus-leads.csv"})
+            return self.response(404,{"error":"No encontrado."})
+        files={"/":"index.html","/admin":"admin.html","/preferences":"preferences.html","/style.css":"style.css","/public.js":"public.js","/admin.js":"admin.js","/preferences.js":"preferences.js","/resources.csv":"resources.csv","/guide.txt":"guide.txt"}
+        if p in files:
+            f=ROOT/"static"/files[p]
+            typ=mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+            return self.response(200,f.read_bytes(),typ+("; charset=utf-8" if typ.startswith("text/") or typ=="application/javascript" else ""))
+        return self.response(404,{"error":"No encontrado."})
+    def do_POST(self):
+        p=urlsplit(self.path).path
+        if self.headers.get("Origin")!=BASE_URL:
+            return self.response(403,{"error":"Origen no autorizado."})
+        try:
+            d=self.body()
+            if not isinstance(d,dict): raise ValueError("Formato inválido.")
+            if p=="/api/register":
+                if not LIVE: return self.response(503,{"error":"El registro aún no está habilitado."})
+                if not self.rate("register",12,3600): return self.response(429,{"error":"Intenta más tarde."})
+                if d.get("website"): return self.response(200,{"ok":True})
+                capture(d); return self.response(200,{"ok":True})
+            if p=="/api/preferences":
+                if not self.rate("preferences",30,3600): return self.response(429,{"error":"Intenta más tarde."})
+                token=str(d.get("token",""))[:100]
+                if d.get("action")=="confirm": confirm(token)
+                elif d.get("action")=="unsubscribe": revoke(token)
+                else: raise ValueError("Acción inválida.")
+                return self.response(200,{"ok":True})
+            if p=="/api/admin/login":
+                if not self.rate("login",8,900): return self.response(429,{"error":"Intenta más tarde."})
+                if len(PASSWORD)<16 or not hmac.compare_digest(str(d.get("password","")).encode(), PASSWORD.encode()): return self.response(401,{"error":"Acceso incorrecto o no configurado."})
+                token=secrets.token_urlsafe(32)
+                for k in list(SESSIONS):
+                    if SESSIONS[k]<time.time(): SESSIONS.pop(k,None)
+                SESSIONS[token]=time.time()+8*3600
+                return self.response(200,{"ok":True},extra={"Set-Cookie":f"mn_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"+("; Secure" if SECURE else "")})
+            if not p.startswith("/api/admin/"): return self.response(404,{"error":"No encontrado."})
+            if not self.guard(): return
+            if p=="/api/admin/logout":
+                c=SimpleCookie(self.headers.get("Cookie","")); SESSIONS.pop(c["mn_session"].value,None)
+                return self.response(200,{"ok":True},extra={"Set-Cookie":"mn_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+            if p=="/api/admin/run-email":
+                prune(); return self.response(200,send_due())
+            with db() as c:
+                if p=="/api/admin/lead":
+                    stage=d.get("stage")
+                    if stage not in STAGES: raise ValueError("Estado inválido.")
+                    c.execute("UPDATE leads SET stage=?,notes=?,updated=? WHERE id=?",(stage,str(d.get("notes",""))[:2000],now(),str(d.get("id",""))))
+                elif p=="/api/admin/delete":
+                    row=c.execute("SELECT email FROM leads WHERE id=?",(str(d.get("id","")),)).fetchone()
+                    if row:
+                        c.execute("INSERT OR IGNORE INTO suppressed VALUES(?,?)",(digest(row["email"]),now()))
+                        c.execute("DELETE FROM leads WHERE id=?",(str(d.get("id","")),))
+                elif p=="/api/admin/content":
+                    if d.get("lang") not in LANGS or d.get("status") not in {"draft","scheduled","published"}: raise ValueError("Datos inválidos.")
+                    fields=(str(d.get("title",""))[:150],str(d.get("channel",""))[:40],d["lang"],str(d.get("body",""))[:5000],str(d.get("date",""))[:10],d["status"])
+                    if not fields[0] or not fields[3] or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fields[4]): raise ValueError("Completa contenido y fecha.")
+                    if d.get("id"): c.execute("UPDATE content SET title=?,channel=?,lang=?,body=?,date=?,status=? WHERE id=?",(*fields,int(d["id"])))
+                    else: c.execute("INSERT INTO content(title,channel,lang,body,date,status) VALUES(?,?,?,?,?,?)",fields)
+                else: return self.response(404,{"error":"No encontrado."})
+            return self.response(200,{"ok":True})
+        except (ValueError,TypeError,KeyError,OverflowError): return self.response(400,{"error":"Revisa los datos del formulario."})
+        except sqlite3.Error: return self.response(503,{"error":"Servicio temporalmente no disponible."})
+
+if __name__=="__main__":
+    import sys, threading
+    init()
+    if "--send-due" in sys.argv:
+        print(json.dumps(send_due()))
+    else:
+        def worker():
+            while True:
+                try: prune(); send_due()
+                except Exception: pass
+                time.sleep(600)
+        threading.Thread(target=worker,daemon=True).start()
+        print(f"MarketNexus on {BASE_URL} (capture={LIVE}, email={EMAIL_ENABLED})")
+        ThreadingHTTPServer((os.getenv("BIND","127.0.0.1"),PORT),Handler).serve_forever()

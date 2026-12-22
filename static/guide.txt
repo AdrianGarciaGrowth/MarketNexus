@@ -1,0 +1,27 @@
+MARKETNEXUS | Guía educativa / Educational guide / Guia educativo
+
+ES
+1. Forex: intercambio de divisas. Los precios varían y el apalancamiento puede aumentar pérdidas.
+2. Acciones: participaciones en empresas. Su valor y dividendos no están garantizados.
+3. Opciones: contratos derivados. Las pérdidas y la complejidad dependen de la estrategia.
+4. Automatización: un algoritmo no elimina el riesgo; evalúa supuestos, costos y fallas.
+5. Aprendizaje: compara fuentes, practica con simulaciones, registra hipótesis y evalúa resultados.
+6. Antes de considerar un servicio: verifica autorización, costos, conflictos de interés, cancelación y condiciones. No confíes en promesas de ganancias.
+
+EN
+1. Forex: currency exchange. Prices change; leverage can amplify losses.
+2. Stocks: company ownership interests. Value and dividends are not guaranteed.
+3. Options: derivatives. Loss and complexity depend on strategy.
+4. Automation: an algorithm does not eliminate risk; consider assumptions, costs, and failures.
+5. Learning: compare sources, practice simulations, record hypotheses and evaluate outcomes.
+6. Before considering a service: check authorization, costs, conflicts of interest, cancellation and terms. Do not rely on promises of gains.
+
+PT
+1. Forex: câmbio de moedas. Preços mudam; a alavancagem amplia perdas.
+2. Ações: participação em empresas. Valor e dividendos não são garantidos.
+3. Opções: derivativos. Perdas e complexidade dependem da estratégia.
+4. Automação: algoritmos não eliminam riscos; avalie premissas, custos e falhas.
+5. Aprendizagem: compare fontes, pratique simulações, registre hipóteses e resultados.
+6. Antes de considerar um serviço: confira autorização, custos, conflitos, cancelamento e condições. Não confie em promessas de ganhos.
+
+Información educativa / Educational information / Informação educativa.
