@@ -12,7 +12,7 @@ fetch('/api/event').then(r=>r.json()).then(data=>{
 form.onsubmit=async e=>{
  e.preventDefault();submitButton.disabled=true;
  const d=Object.fromEntries(new FormData(form)),q=new URLSearchParams(location.search);
- const topics=[['forex','stocks','options','automation','technical'][form.elements.topic.selectedIndex]];
+ const topics=[form.elements.topic.value];
  if(d.business)topics.push('business');
  try{
  const r=await fetch('/api/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...d,topics,event:!!d.event,adult:!!d.event,consent:!!d.event,source:q.get('utm_source')||'direct',campaign:q.get('utm_campaign')||'masterclass'})});
