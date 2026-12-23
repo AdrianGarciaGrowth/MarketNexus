@@ -18,6 +18,8 @@ form.onsubmit=async e=>{
  if(d.business)topics.push('business');
  try{
  const r=await fetch('/api/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...d,topics,event:!!d.event,adult:!!d.event,consent:!!d.event,source:q.get('utm_source')||'direct',campaign:q.get('utm_campaign')||'masterclass'})});
+ if(r.status===409 || r.status===503){statusBox.textContent="Inscripciones cerradas por el momento.";return}
+ if(r.status===429){statusBox.textContent="Demasiados intentos. Espera antes de volver a intentarlo.";submitButton.disabled=false;return}
  if(!r.ok)throw Error();
  const item=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
  const resend=item('button','Solicitar otro correo');
