@@ -1,7 +1,7 @@
 function instalar() {
   solicitar({action:'check'});
   ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='procesar').forEach(t=>ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('procesar').timeBased().everyMinutes(10).create();
+  ScriptApp.newTrigger('procesar').timeBased().everyMinutes(1).create();
   procesar();
 }
 function solicitar(payload) {
@@ -24,7 +24,7 @@ function procesar() {
       const m=solicitar({action:'next'});
       if(!m.to)break;
       if(!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(m.to))throw Error('Destinatario inválido');
-      MailApp.sendEmail({to:m.to,subject:m.subject,body:m.body,name:'MarketNexus'});
+      MailApp.sendEmail({to:m.to,subject:m.subject,body:m.body,htmlBody:m.html||m.body,name:'MarketNexus'});
       solicitar({action:'sent',id:m.id,claim:m.claim});
     }
   }finally{lock.releaseLock()}

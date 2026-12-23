@@ -28,7 +28,9 @@ class EventTests(unittest.TestCase):
             for _ in range(2): self.assertEqual(self.request("/api/admin/event",settings)[0],200)
             self.assertNotIn(b"private-room",self.request("/api/event")[1])
             self.assertEqual(app.send_due()["sent"],1)
-            self.assertIn("private-room",smtp.return_value.__enter__.return_value.send_message.call_args.args[0].get_content())
+            body=smtp.return_value.__enter__.return_value.send_message.call_args.args[0].get_content()
+            self.assertIn("wa.me/573103363830",body)
+            self.assertNotIn("private-room",body)
             with app.db() as c:self.assertEqual(c.execute("select count(*) from outbox where state='pending'").fetchone()[0],2)
             app.event_preferences(token,"unsubscribe")
             with app.db() as c:self.assertEqual(c.execute("select count(*) from webinar").fetchone()[0],0)
@@ -45,3 +47,12 @@ class EventTests(unittest.TestCase):
             self.assertFalse(app.worker_request(dict(action='next')))
             app.worker_request(dict(action='sent',id=m['id'],claim=m['claim']))
             with app.db() as c:self.assertEqual(c.execute('SELECT state FROM outbox').fetchone()[0],'sent')
+
+            self.assertIn("Confirmar mi inscripción",m["html"])
+            for step in range(4):
+                with app.db() as c:
+                    if step: c.execute("UPDATE outbox SET updated='2020-01-01T00:00:00+00:00'")
+                self.assertEqual(self.request('/api/event/resend',{'email':m['to']})[0],200)
+                nxt=app.worker_request(dict(action='next'))
+                self.assertEqual(bool(nxt),step in (1,2))
+                if nxt:app.worker_request(dict(action='sent',id=nxt['id'],claim=nxt['claim']))

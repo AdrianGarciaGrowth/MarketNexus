@@ -1,5 +1,6 @@
 """MarketNexus — single-instance, SQLite-backed acquisition and CRM."""
 import csv
+from html import escape
 import hashlib
 import hmac
 import io
@@ -143,6 +144,20 @@ def enroll(c,i,stamp,d,topics):
         c.execute("UPDATE leads SET updated=? WHERE id=?",(stamp,i))
         c.execute("INSERT INTO outbox(lead_id,kind,due,updated) VALUES(?,?,?,?)",(i,"event_verify",stamp,stamp))
 
+def request_resend(email):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("CREATE TABLE IF NOT EXISTS resends(lead_id TEXT REFERENCES webinar(lead_id) ON DELETE CASCADE, stamp INTEGER)")
+        t=int(time.time())
+        c.execute("DELETE FROM resends WHERE stamp<=?",(t-86400,))
+        r=c.execute("""SELECT w.lead_id,o.updated FROM webinar w JOIN leads l ON w.lead_id=l.id
+          JOIN outbox o ON o.lead_id=l.id WHERE l.email=? AND w.verified IS NULL
+          AND o.kind='event_verify' AND o.state='sent'""",(email,)).fetchone()
+        if not r or t-datetime.fromisoformat(r["updated"]).timestamp()<120: return
+        if c.execute("SELECT COUNT(*) FROM resends WHERE lead_id=?",(r[0],)).fetchone()[0]>=2: return
+        c.execute("INSERT INTO resends VALUES(?,?)",(r[0],t))
+        c.execute("UPDATE outbox SET state='pending',due=?,updated=? WHERE lead_id=? AND kind='event_verify'",(now(),now(),r[0]))
+
 def schedule(c,i):
     event=c.execute("SELECT * FROM event_settings WHERE id=1").fetchone()
     if not event or event["starts"]<=now(): return
@@ -172,7 +187,7 @@ def event_preferences(token,action):
 def set_event(d):
     start=datetime.fromisoformat(d["starts"])
     room=d["room"].strip()
-    if not start.tzinfo or start<=datetime.now(timezone.utc) or not re.fullmatch(r"https://[A-Za-z0-9.-]+/[^\s]+",room): raise ValueError()
+    if not start.tzinfo or start<=datetime.now(timezone.utc) or room and not re.fullmatch(r"https://[A-Za-z0-9.-]+/[^\s]+",room): raise ValueError()
     stamp=start.astimezone(timezone.utc).isoformat(timespec="seconds")
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -185,11 +200,11 @@ def set_event(d):
 def event_message(r):
     pref=BASE_URL+"/preferences?event=1&token="+r["event_token"]
     if r["kind"]=="event_verify":
-        return "Confirma tu inscripción a la masterclass", "Confirma tu lugar en la masterclass gratuita «Aprende a invertir en la Bolsa de Valores desde cero». Si no lo solicitaste, ignora este mensaje.",pref,pref
+        return "MarketNexus | Confirma tu correo para la masterclass de bolsa", "Gracias por inscribirte en «Aprende a invertir en la Bolsa de Valores desde cero». Abre el enlace y pulsa Confirmar. Después, envíanos el mensaje por WhatsApp al +57 310 336 3830 para recibir allí el enlace de la clase en vivo.",pref,pref
     with db() as c: event=c.execute("SELECT * FROM event_settings WHERE id=1").fetchone()
     if not event or event["starts"]<=now(): return None
     when=datetime.fromisoformat(event["starts"]).astimezone(timezone(timedelta(hours=-5))).strftime("%d/%m/%Y a las %H:%M")
-    return "Masterclass en vivo | Bolsa de Valores desde cero", "La masterclass gratuita «Aprende a invertir en la Bolsa de Valores desde cero» será el "+when+" (hora de Bogotá, UTC-5). Enlace de acceso:",event["room"],pref
+    return "MarketNexus | Tu masterclass de bolsa en vivo", "La clase será el "+when+" (hora de Bogotá, UTC−5). Si aún no nos escribiste, solicita el enlace por WhatsApp al +57 310 336 3830.", "https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.",pref
 
 def revoke(token):
     with db() as c:
@@ -281,7 +296,7 @@ def worker_request(d):
             c.execute("UPDATE outbox SET state='sent',updated=? WHERE kind LIKE 'event_%' AND id=? AND state='sending' AND updated=?",(now(),int(d["id"]),d["claim"]))
             return {"ok":True}
         if action!="next": raise ValueError()
-        row=c.execute("""SELECT o.id AS oid,o.kind,l.email,w.token event_token
+        row=c.execute("""SELECT o.id AS oid,o.kind,l.email,l.name,w.token event_token
           FROM outbox o JOIN leads l ON o.lead_id=l.id JOIN webinar w ON w.lead_id=l.id
           WHERE o.state='pending' AND o.due<=? AND o.kind LIKE 'event_%'
           AND ((o.kind='event_verify' AND w.verified IS NULL) OR
@@ -293,8 +308,18 @@ def worker_request(d):
         c.execute("UPDATE outbox SET state=?, updated=? WHERE id=?",("sending" if parts else "expired",claim,row["oid"]))
         if not parts:return {}
         subject,body,href,pref=parts
-        return dict(id=row["oid"],claim=claim,to=row["email"],subject=subject,
-            body="{}\n\n{}\n\nMarketNexus · {} · {}\nConfirmar o cancelar la inscripción: {}".format(body,href,CONTROLLER,CONTACT,pref))
+        first=row["name"].split()[0]
+        greeting="Hola, "+first if first.isalpha() and len(first)<=30 else "Hola"
+        verify=row["kind"]=="event_verify"
+        label="Confirmar mi inscripción" if verify else "Solicitar enlace por WhatsApp"
+        footer="Si no pediste esta inscripción, ignora el mensaje." if verify else "Gestionar o cancelar mi inscripción"
+        plain=f"{greeting}:\n\n{body}\n\n{label}\n{href}\n\n{footer}" + ("" if verify else "\n"+pref)
+        html=(f'<div style="font:16px/1.6 Arial;color:#102033;max-width:550px;margin:auto">'
+              f'<div style="background:#08121e;color:white;padding:20px;font-size:23px"><b>Market<span style="color:#46e4bb">Nexus</span></b></div>'
+              f'<p>{escape(greeting)}:</p><p>{escape(body)}</p>'
+              f'<p><a style="background:#46e4bb;color:#08121e;padding:12px 18px;display:inline-block;border-radius:7px" href="{escape(href)}">{label}</a></p>'
+              + (f'<p>{footer}</p>' if verify else f'<a href="{escape(pref)}">{footer}</a>') + '</div>')
+        return dict(id=row["oid"],claim=claim,to=row["email"],subject=subject,body=plain+"\nMarketNexus · "+CONTACT,html=html)
 
 def csv_safe(value):
     val=str(value)
@@ -385,6 +410,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             d=self.body()
             if not isinstance(d,dict): raise ValueError("Formato inválido.")
+            if p=="/api/event/resend":
+                if not event_ready(): return self.response(503,{"ok":False})
+                if not self.rate("resend",8,3600): return self.response(429,{"ok":False})
+                email=str(d.get("email","")).strip().lower()[:254]
+                with db() as c:
+                    if c.execute("SELECT 1 FROM event_settings WHERE starts<=?",(now(),)).fetchone(): return self.response(409,{"ok":False})
+                if email and not d.get("website"): request_resend(email)
+                return self.response(200,{"ok":True})
             if p=="/api/event":
                 if not event_ready(): return self.response(503,{"error":"Inscripciones cerradas"})
                 if not self.rate("event",12,3600): return self.response(429,{"error":"Intenta más tarde"})

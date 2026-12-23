@@ -17,6 +17,32 @@ form.onsubmit=async e=>{
  try{
  const r=await fetch('/api/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...d,topics,event:!!d.event,adult:!!d.event,consent:!!d.event,source:q.get('utm_source')||'direct',campaign:q.get('utm_campaign')||'masterclass'})});
  if(!r.ok)throw Error();
- form.replaceChildren(Object.assign(document.createElement('h2'),{textContent:'Revisa tu correo'}),Object.assign(document.createElement('p'),{textContent:'Si es tu primera inscripción, confirma tu lugar desde el mensaje de MarketNexus. Revisa también la carpeta de spam. Si ya te registraste, tu solicitud anterior se conserva.'}));
+ const item=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
+ const resend=item('button','Solicitar otro correo');
+ resend.type='button';
+ const wa=Object.assign(item('a','Solicitar enlace por WhatsApp'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',target:'_blank',rel:'noopener noreferrer'});
+ const info=item('p','');
+ info.setAttribute('role','status');
+ form.replaceChildren(item('h2','1. Confirma tu correo'),item('p','Busca el mensaje de MarketNexus en '+d.email+'. Revisa también Spam y Promociones. Si aparece en Spam, márcalo como correo deseado. Abre el enlace y pulsa Confirmar.'),resend,info,item('h2','2. Escríbenos por WhatsApp'),item('p','Pulsa el enlace y envía el mensaje al +57 310 336 3830. Te compartiremos el acceso por ese chat cuando esté disponible.'),wa);
+ function cooldown(){
+   resend.disabled=true;
+   const end=Date.now()+120000;
+   const tick=()=>{
+     const seconds=Math.ceil((end-Date.now())/1000);
+     resend.textContent=seconds>0?'Solicitar otro correo en '+seconds+' s':'Solicitar otro correo';
+     if(seconds<=0){clearInterval(timer);resend.disabled=false}
+   };
+   const timer=setInterval(tick,1000);tick();
+ }
+ cooldown();
+ resend.onclick=async()=>{
+   resend.disabled=true;
+   try{
+     const response=await fetch('/api/event/resend',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:d.email,website:d.website})});
+     if(!response.ok)throw Error();
+     info.textContent='Si falta confirmar y han pasado dos minutos desde el envío, podrás recibir otro mensaje. Máximo dos reenvíos en 24 horas.';
+   }catch{info.textContent='No pudimos procesar el reenvío. Puedes escribirnos por WhatsApp.'}
+   cooldown();
+ };
  }catch{statusBox.textContent='No se pudo procesar tu solicitud. Inténtalo más tarde.';submitButton.disabled=false}
 };
