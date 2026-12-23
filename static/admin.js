@@ -41,12 +41,47 @@ async function eventList(){
  scheduleForm.elements.starts.value=new Date(Date.parse(event.starts)-18000000).toISOString().slice(0,16);
  scheduleForm.elements.room.value=event.room;
  }
- $('#eventCount').textContent=rows.length+' registros · '+rows.filter(r=>r.verified).length+' confirmados';
- $('#eventRows').replaceChildren(...rows.map(r=>{
- const tr=el('tr');
- [r.name,r.email,r.country,r.verified?'Confirmado':'Pendiente',JSON.parse(r.interests).map(t=>labels[t]).join(', '),r.source,r.campaign].forEach(v=>tr.append(el('td',v)));
- return tr;
- }));
+ $('#waReply').value='';
+ $('#waInfo').textContent='';
+ const states={waiting:'Sin mensaje',requested:'Solicitó acceso',sent:'Enlace enviado'};
+ function draw(){
+  const q=$('#waSearch').value.trim().toLowerCase(),filter=$('#waFilter').value;
+  const visible=rows.filter(r=>(!filter||filter===r.wa)&&[r.name,r.ref,r.email].some(v=>v.toLowerCase().includes(q)));
+  $('#eventCount').textContent=visible.length+' de '+rows.length+' registros · '+rows.filter(r=>r.verified).length+' confirmados · '+rows.filter(r=>r.wa==='requested').length+' solicitudes pendientes · '+rows.filter(r=>r.wa==='sent').length+' enviados';
+  $('#eventRows').replaceChildren(...visible.map(r=>{
+   const tr=el('tr'),cell=el('td'),select=el('select'),reply=el('td');
+   [r.ref,r.name,r.email,r.verified?'Confirmado':'Pendiente'].forEach(v=>tr.append(el('td',v)));
+   select.setAttribute('aria-label','WhatsApp de '+r.name);
+   for(const [key,label] of Object.entries(states)){
+    const opt=new Option(label,key);
+    opt.disabled=key==='sent'&&(!event?.room||!r.verified);
+    select.add(opt);
+   }
+   select.value=r.wa;
+   select.onchange=async()=>{
+    select.disabled=true;
+    try{
+     await api('/api/admin/whatsapp',{id:r.id,stage:select.value,room:event?.room,starts:event?.starts});
+     r.wa=select.value;r.wa_updated=new Date().toISOString();draw();
+    }catch(e){select.value=r.wa;error(e)}finally{select.disabled=false}
+   };
+   cell.append(select);
+   if(r.wa_updated)cell.append(el('small',new Date(r.wa_updated).toLocaleString('es-CO')));
+   const ready=r.verified&&event?.room&&Date.parse(event.starts)>Date.now();
+   const btn=el('button',ready?'Copiar acceso':!r.verified?'Copiar ayuda':'Copiar aviso','secondary small');
+   btn.onclick=async()=>{
+    const date=event?new Date(event.starts).toLocaleString('es-CO',{dateStyle:'long',timeStyle:'short',timeZone:'America/Bogota'})+' (hora de Bogotá, UTC−5)':'';
+    const text='Hola, '+r.name.split(/\s+/)[0]+'. '+(!r.verified?'Para confirmar tu asistencia a la masterclass de MarketNexus, abre el correo de confirmación y pulsa Confirmar. Si no lo encuentras, revisa Spam y Promociones.':!event?'Gracias por escribir a MarketNexus. Tu inscripción está confirmada. Te enviaremos el enlace por este chat cuando tengamos la fecha.':Date.parse(event.starts)<=Date.now()?'La hora de inicio de la masterclass ya pasó. Vamos a revisar la disponibilidad.':'La masterclass de MarketNexus «Bolsa de Valores desde cero» será el '+date+'. '+(ready?'Entra a la clase desde este enlace privado '+event.room:'Te enviaremos el enlace por este chat cuando esté disponible.'));
+    $('#waReply').value=text;
+    try{await navigator.clipboard.writeText(text);$('#waInfo').textContent='Respuesta copiada. Pégala en el chat de '+r.name+'.'}catch{$('#waReply').select();$('#waInfo').textContent='Copia el texto seleccionado.'}
+   };
+   reply.append(btn);tr.append(cell,reply);
+   [r.country,JSON.parse(r.interests).map(t=>labels[t]).join(', '),r.source,r.campaign].forEach(v=>tr.append(el('td',v)));
+   return tr;
+  }));
+ }
+ $('#waSearch').oninput=draw;$('#waFilter').onchange=draw;draw();
+
 }
 for(const b of [$('#reloadEvent'),$('[data-page="event"]')])b.addEventListener('click',()=>eventList().catch(error));
 scheduleForm.onsubmit=async e=>{

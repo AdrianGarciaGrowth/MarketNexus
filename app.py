@@ -85,6 +85,9 @@ def init():
             lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
             token TEXT UNIQUE NOT NULL, registered TEXT NOT NULL, verified TEXT,
             source TEXT, campaign TEXT, interests TEXT, policy TEXT);
+        CREATE TABLE IF NOT EXISTS whatsapp(
+            lead_id TEXT PRIMARY KEY REFERENCES webinar(lead_id) ON DELETE CASCADE,
+            stage TEXT NOT NULL, updated TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS event_settings(id INTEGER PRIMARY KEY, starts TEXT, room TEXT);
         CREATE TABLE IF NOT EXISTS suppressed(email_hash TEXT PRIMARY KEY, created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS outbox(
@@ -193,6 +196,11 @@ def set_event(d):
         c.execute("BEGIN IMMEDIATE")
         old=c.execute("SELECT starts,room FROM event_settings WHERE id=1").fetchone()
         if old and tuple(old)==(stamp,room): return
+        if old:
+            c.execute("UPDATE whatsapp SET stage='requested',updated=? WHERE stage='sent'",(now(),))
+            if old["starts"]==stamp:
+                c.execute("UPDATE event_settings SET room=? WHERE id=1",(room,))
+                return
         c.execute("INSERT OR REPLACE INTO event_settings VALUES(1,?,?)",(stamp,room))
         c.execute("DELETE FROM outbox WHERE kind IN ('event_access','event_hour','event_day')")
         for r in c.execute("SELECT lead_id FROM webinar WHERE verified IS NOT NULL").fetchall(): schedule(c,r[0])
@@ -375,8 +383,8 @@ class Handler(BaseHTTPRequestHandler):
             with db() as c:
                 if p=="/api/admin/event":
                     event=c.execute("SELECT * FROM event_settings").fetchone()
-                    rows=c.execute("SELECT l.name,l.email,l.country,w.registered,w.verified,w.interests,w.source,w.campaign FROM webinar w JOIN leads l ON l.id=w.lead_id ORDER BY w.registered DESC")
-                    return self.response(200,{"event":dict(event) if event else None,"rows":[dict(r) for r in rows]})
+                    rows=c.execute("SELECT l.id,l.name,l.email,l.country,w.registered,w.verified,w.interests,w.source,w.campaign,coalesce(a.stage,'waiting') AS wa,a.updated AS wa_updated FROM webinar w JOIN leads l ON l.id=w.lead_id LEFT JOIN whatsapp a ON a.lead_id=w.lead_id ORDER BY w.registered DESC")
+                    return self.response(200,{"event":dict(event) if event else None,"rows":[dict(r,ref=digest(r["id"])[:10].upper()) for r in rows]})
                 if p=="/api/admin/leads":
                     leads=[dict(r) for r in c.execute("SELECT id,name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,created,notes FROM leads ORDER BY created DESC")]
                     return self.response(200,{"leads":leads})
@@ -436,6 +444,10 @@ class Handler(BaseHTTPRequestHandler):
                 token=str(d.get("token",""))[:100]
                 if d.get("event") is True:
                     ok=event_preferences(token,d.get("action"))
+                    if ok and d.get("action")=="confirm":
+                        with db() as c:
+                            row=c.execute("SELECT lead_id FROM webinar WHERE token=?",(token,)).fetchone()
+                        if row: return self.response(200,{"ok":True,"ref":digest(row[0])[:10].upper()})
                     return self.response(200 if ok else 400,{"ok":ok})
                 if d.get("action")=="confirm": confirm(token)
                 elif d.get("action")=="unsubscribe": revoke(token)
@@ -460,6 +472,18 @@ class Handler(BaseHTTPRequestHandler):
             if p=="/api/admin/run-email":
                 prune(); return self.response(200,send_due())
             with db() as c:
+                if p=="/api/admin/whatsapp":
+                    stage=d.get("stage")
+                    if stage not in ("waiting","requested","sent"): raise ValueError("Estado inválido.")
+                    c.execute("BEGIN IMMEDIATE")
+                    entry=c.execute("SELECT verified FROM webinar WHERE lead_id=?",(d.get("id"),)).fetchone()
+                    if not entry: raise ValueError("Inscripción inexistente.")
+                    if stage=="sent":
+                        event=c.execute("SELECT starts,room FROM event_settings WHERE id=1").fetchone()
+                        if not entry[0] or not event or not event["room"] or event["room"]!=d.get("room") or event["starts"]!=d.get("starts"):
+                            raise ValueError("Confirma el correo y comprueba la fecha y sala guardadas.")
+                    c.execute("INSERT OR REPLACE INTO whatsapp VALUES(?,?,?)",(d["id"],stage,now()))
+                    return self.response(200,{"ok":True})
                 if p=="/api/admin/lead":
                     stage=d.get("stage")
                     if stage not in STAGES: raise ValueError("Estado inválido.")

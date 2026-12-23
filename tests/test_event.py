@@ -56,3 +56,35 @@ class EventTests(unittest.TestCase):
                 nxt=app.worker_request(dict(action='next'))
                 self.assertEqual(bool(nxt),step in (1,2))
                 if nxt:app.worker_request(dict(action='sent',id=nxt['id'],claim=nxt['claim']))
+
+    def test_whatsapp(self):
+        import json
+        route='/api/admin/whatsapp'
+        self.assertEqual(self.request(route,{'stage':'sent'})[0],401)
+        with patch.object(app,'EMAIL_ENABLED',True):
+            self.assertEqual(self.request('/api/event',{**self.lead(),'event':True})[0],200)
+        with app.db() as c:
+            token=c.execute('select token from webinar').fetchone()[0]
+        self.login()
+        def row():
+            return json.loads(self.request('/api/admin/event')[1])['rows'][0]
+        r=row()
+        self.assertEqual(r['wa'],'waiting')
+        self.assertNotIn(token,str(r))
+        def mark(stage,**kwargs):
+            return self.request(route,dict(id=r['id'],stage=stage,**kwargs))[0]
+        self.assertEqual(mark('requested'),200)
+        self.assertEqual(mark('sent'),400)
+        self.assertEqual(row()['wa'],'requested')
+        res=self.request('/api/preferences',dict(event=True,action='confirm',token=token))
+        self.assertEqual(json.loads(res[1])['ref'],r['ref'])
+        settings=dict(starts='2099-09-01T20:00:00+00:00',room='https://example.org/class')
+        app.set_event(settings)
+        self.assertEqual(mark('sent',**settings),200)
+        self.assertEqual(row()['wa'],'sent')
+        app.set_event(dict(settings,room='https://example.org/other'))
+        self.assertEqual(row()['wa'],'requested')
+        self.assertEqual(mark('sent',**settings),400)
+        app.event_preferences(token,'unsubscribe')
+        with app.db() as c:
+            self.assertEqual(c.execute('select count(*) from whatsapp').fetchone()[0],0)
