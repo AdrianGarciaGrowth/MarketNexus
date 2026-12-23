@@ -506,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
                     buf=io.StringIO(); w=csv.writer(buf); w.writerow([d[0] for d in rows.description]); w.writerows([[csv_safe(x) for x in row] for row in rows])
                     return self.response(200,buf.getvalue().encode("utf-8-sig"),"text/csv; charset=utf-8",{"Content-Disposition":"attachment; filename=marketnexus-leads.csv"})
             return self.response(404,{"error":"No encontrado."})
-        files={"/aula.webp":"aula.webp","/masterclass":"masterclass.html","/event.js":"event.js","/event.css":"event.css","/":"index.html","/admin":"admin.html","/preferences":"preferences.html","/style.css":"style.css","/public.js":"public.js","/admin.js":"admin.js","/preferences.js":"preferences.js","/resources.csv":"resources.csv","/guide.txt":"guide.txt"}
+        files={"/wall-street.webp":"wall-street.webp","/aula.webp":"aula.webp","/masterclass":"masterclass.html","/event.js":"event.js","/event.css":"event.css","/":"index.html","/admin":"admin.html","/preferences":"preferences.html","/style.css":"style.css","/public.js":"public.js","/admin.js":"admin.js","/preferences.js":"preferences.js","/resources.csv":"resources.csv","/guide.txt":"guide.txt"}
         if p in files:
             f=ROOT/"static"/files[p]
             typ=mimetypes.guess_type(f.name)[0] or "application/octet-stream"

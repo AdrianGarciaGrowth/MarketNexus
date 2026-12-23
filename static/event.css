@@ -104,3 +104,5 @@ footer p{margin-top:12px;font-size:13px}
  .logo svg{width:26px}
  .safe{font-size:12px}
 }
+.desk{display:block;position:static;width:min(100%,400px);height:170px;margin-top:25px;border-radius:16px;object-position:center 50%}
+@container (max-width:920px){.desk{display:none}}
