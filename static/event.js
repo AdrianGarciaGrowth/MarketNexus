@@ -1,4 +1,5 @@
 const codes="AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW".split(" ");
+if(location.search.includes('preview=mobile'))document.body.classList.add('mobile-preview');
 const form=document.querySelector('#form'),statusBox=document.querySelector('#status'),submitButton=form.querySelector('button');
 const countries=new Intl.DisplayNames(['es'],{type:'region'});
 form.elements.country.add(new Option('Selecciona tu país',''));
@@ -7,6 +8,7 @@ fetch('/api/event').then(r=>r.json()).then(data=>{
  if(data.controller)document.querySelector('#owner').textContent=data.controller;
  const contact=document.querySelector('footer a');contact.textContent=data.contact;contact.href='mailto:'+data.contact;
  if(data.starts)document.querySelector('#when').textContent=new Date(data.starts).toLocaleString('es',{dateStyle:'full',timeStyle:'long'})+'. ';
+ if(!data.open)statusBox.textContent='Inscripciones cerradas por el momento.';
  if(data.open){submitButton.disabled=false;statusBox.textContent='Recibirás un correo para confirmar tu inscripción.'}
 }).catch(()=>statusBox.textContent='No pudimos consultar la disponibilidad. Vuelve a intentarlo.');
 form.onsubmit=async e=>{
@@ -20,10 +22,11 @@ form.onsubmit=async e=>{
  const item=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
  const resend=item('button','Solicitar otro correo');
  resend.type='button';
- const wa=Object.assign(item('a','Pedir enlace por WhatsApp'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',target:'_blank',rel:'noopener noreferrer'});
+ const wa=Object.assign(item('a','Pedir enlace por WhatsApp'),{className:'wa',href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',target:'_blank',rel:'noopener noreferrer'});
  const info=item('p','');
  info.setAttribute('role','status');
  form.replaceChildren(item('h2','1. Confirma tu correo'),item('p','Busca el mensaje de MarketNexus en '+d.email+'. Revisa también Spam y Promociones. Si aparece en Spam, márcalo como correo deseado. Abre el enlace y pulsa Confirmar.'),resend,info,item('h2','2. Escríbenos por WhatsApp'),item('p','Envía el mensaje al +57 310 336 3830. Te compartiremos el acceso por ese chat cuando esté disponible.'),wa);
+ form.tabIndex=-1;form.focus({preventScroll:true});form.scrollIntoView({block:'start'});
  function cooldown(){
    resend.disabled=true;
    const end=Date.now()+120000;
