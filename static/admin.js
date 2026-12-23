@@ -28,10 +28,61 @@ const topicMap={"Gestión del riesgo":["Risk management","Gestão de risco"],"Fo
 const guide={es:["Antes de estudiar","Tres preguntas para investigar","¿Cómo funciona? ¿Cuáles son sus riesgos y costos? ¿Qué información verificable existe?","Empieza por conceptos y fuentes verificables. Usa simulaciones cuando corresponda. Explora recursos educativos gratuitos en MarketNexus."],en:["Before studying","Three questions to investigate","How does it work? What are the risks and costs? What verifiable information exists?","Start with concepts and verifiable sources. Use simulations when appropriate. Explore free educational resources at MarketNexus."],pt:["Antes de estudar","Três perguntas para investigar","Como funciona? Quais são os riscos e custos? Que informações verificáveis existem?","Comece por conceitos e fontes verificáveis. Use simulações quando apropriado. Explore recursos educativos gratuitos na MarketNexus."]};
 const f=$("#contentForm");f.elements.date.value=new Date().toISOString().slice(0,10);
 $("#generate").onclick=()=>{let language=f.elements.lang.value,topic=$("#contentTopic").value;if(language!=="es")topic=topicMap[topic][language==="en"?0:1];let g=guide[language];f.elements.title.value=g[1]+": "+topic;f.elements.body.value=g[0]+" "+topic+":\n\n"+g[2]+"\n\n"+g[3]+"\n\n"+campaign()};
-function resetContent(){editingContent=null;f.reset();f.elements.date.value=new Date().toISOString().slice(0,10);$("#cancelEdit").classList.add("hide")}
-$("#cancelEdit").onclick=resetContent;f.onsubmit=async e=>{e.preventDefault();try{let d=Object.fromEntries(new FormData(f));if(editingContent)d.id=editingContent;await api("/api/admin/content",d);resetContent();refreshContent()}catch(e){error(e)}};
-async function refreshContent(){content=(await api("/api/admin/content")).items;let list=$("#contentList");list.replaceChildren();if(!content.length)list.append(el("p","No hay contenido planificado todavía."));content.forEach(x=>{let c=el("div",undefined,"card content-item"),head=el("div",undefined,"row-between"),b=el("button","Editar","secondary small");b.onclick=()=>{editingContent=x.id;["title","channel","lang","body","date","status"].forEach(k=>f.elements[k].value=x[k]);$("#cancelEdit").classList.remove("hide");f.scrollIntoView({behavior:"smooth"})};head.append(el("strong",x.title),b);c.append(head,el("small",x.date+" · "+x.channel+" · "+x.lang+" · "+x.status),el("p",x.body));list.append(c)})}
-async function refreshEmail(){let result=await api("/api/admin/outbox");$("#mailStatus").textContent=result.enabled?"Proveedor configurado: procesa confirmaciones y secuencias educativas.":"Correo desactivado: configura SMTP y URL HTTPS. No se enviarán mensajes.";let body=$("#mailRows");body.replaceChildren();for(let x of result.items){let tr=el("tr");[x.email,x.kind,x.due,x.state].forEach(v=>tr.append(el("td",v)));body.append(tr)}if(!result.items.length){let tr=el("tr"),td=el("td","No hay mensajes en cola.");td.colSpan=4;tr.append(td);body.append(tr)}}
+function resetContent(){editingContent=null;f.elements.channel.disabled=false;f.reset();f.elements.date.value=new Date().toISOString().slice(0,10);$("#cancelEdit").classList.add("hide")}
+$("#cancelEdit").onclick=resetContent;f.onsubmit=async e=>{e.preventDefault();try{let d=Object.fromEntries(new FormData(f));d.channel=f.elements.channel.value;if(editingContent)d.id=editingContent;await api("/api/admin/content",d);resetContent();refreshContent()}catch(e){error(e)}};
+const planLabels={draft:'Borrador',scheduled:'Planificado',published:'Publicado'};
+const firstDay=$('#firstDay');
+firstDay.value=new Date(Date.now()-5*3600000).toISOString().slice(0,10);
+$('#campaignPlan').onsubmit=async e=>{
+ e.preventDefault();
+ const channels=new FormData(e.target).getAll('net');
+ if(!channels.length){$('#planResult').textContent='Elige una red.';return}
+ try{
+  const {added}=await api('/api/admin/campaign',{start:firstDay.value,channels});
+  $('#planResult').textContent='Nuevos borradores: '+added+'. Se conservaron los anteriores.';
+  await refreshContent();
+ }catch(err){error(err)}
+};
+function visiblePlan(){
+ return content.filter(x=>(!$('#network').value||x.channel===$('#network').value)&&(!$('#progressFilter').value||x.status===$('#progressFilter').value));
+}
+function linkPlan(x,profile=false){
+ return location.origin+'/masterclass?utm_source='+x.channel.toLowerCase()+'&utm_campaign=bolsa_'+(profile?'perfil':String(x.day).padStart(2,'0'));
+}
+function filePlan(x){return x.day?String(x.day).padStart(2,'0')+'.mp4':''}
+function copyPlan(label,value){
+ const btn=el('button',label,'secondary small');
+ btn.onclick=async()=>{
+  try{await navigator.clipboard.writeText(value);btn.textContent='Copiado';setTimeout(()=>btn.textContent=label,1800)}
+  catch{window.prompt('Copia el contenido',value)}
+ };
+ return btn;
+}
+$('#planCsv').onclick=()=>{
+ const rows=[['Fecha','Red','Estado','Vídeo','Título','Texto','Enlace directo','Perfil'],...visiblePlan().map(x=>[x.date,x.channel,planLabels[x.status],filePlan(x),x.title,x.body,x.day?linkPlan(x):'',x.day?linkPlan(x,true):''])];
+ const quote=v=>'"'+String(v).replace(/^(?=\s*[=+@-])/,"'").replaceAll('"','""')+'"';
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(row=>row.map(quote).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const a=el('a');a.href=url;a.download='MarketNexus-calendario.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
+$('#network').onchange=$('#progressFilter').onchange=renderPlan;
+async function refreshContent(){content=(await api("/api/admin/content")).items;renderPlan()}
+function renderPlan(){
+ const list=$('#contentList'),rows=visiblePlan();
+ list.replaceChildren();
+ $('#summaryPlan').textContent=rows.length+' de '+content.length+' publicaciones · '+rows.filter(x=>x.status==='published').length+' marcadas como publicadas';
+ if(!rows.length) list.append(el('p','Sin publicaciones para esta selección.'));
+ rows.forEach(x=>{
+  const c=el('div',undefined,'card content-item'),head=el('div',undefined,'row-between'),b=el('button','Editar','secondary small');
+  b.onclick=()=>{editingContent=x.id;['title','channel','lang','body','date','status'].forEach(k=>f.elements[k].value=x[k]);f.elements.channel.disabled=!!x.day;$('#cancelEdit').classList.remove('hide');f.scrollIntoView({behavior:'smooth'})};
+  head.append(el('strong',x.title),b);
+  const actions=el('div',undefined,'toolbar');
+  actions.append(copyPlan('Copiar texto',x.body));
+  if(x.day)actions.append(copyPlan('Enlace del día',linkPlan(x)),copyPlan('Enlace de perfil',linkPlan(x,true)));
+  c.append(head,el('small',[x.date,x.channel,planLabels[x.status],filePlan(x)].filter(Boolean).join(' · ')),el('p',x.body),actions);
+  list.append(c);
+ });
+}
+async function refreshEmail(){let result=await api("/api/admin/outbox");if(result.google)$("#configText").textContent="Masterclass y avisos de Google · "+(result.ready?"Servicio disponible":"Revisar conexión o cuota")+" · "+config.contact;$("#mailStatus").textContent=result.google?(result.ready?"Google Apps Script conectado. Los avisos de la clase se procesan automáticamente.":"Sin señal reciente de Google o cuota agotada."):result.enabled?"Proveedor configurado: procesa confirmaciones y secuencias educativas.":"Correo desactivado: configura SMTP y URL HTTPS. No se enviarán mensajes.";let body=$("#mailRows");body.replaceChildren();for(let x of result.items){let tr=el("tr");[x.email,x.kind,x.due,x.state].forEach(v=>tr.append(el("td",v)));body.append(tr)}if(!result.items.length){let tr=el("tr"),td=el("td","No hay mensajes en cola.");td.colSpan=4;tr.append(td);body.append(tr)}}
 $("#refreshEmail").onclick=()=>refreshEmail().catch(error);$("#runEmail").onclick=async()=>{try{let r=await api("/api/admin/run-email",{});$("#error").textContent=r.enabled?"Mensajes procesados: "+r.sent:"El correo está desactivado.";refreshEmail()}catch(e){error(e)}};
 
 const scheduleForm=$('#schedule');

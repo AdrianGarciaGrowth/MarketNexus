@@ -95,11 +95,95 @@ def init():
             kind TEXT NOT NULL, due TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
             updated TEXT NOT NULL, UNIQUE(lead_id,kind)
         );
+        CREATE TABLE IF NOT EXISTS campaign_items(channel TEXT,day INTEGER,content_id INTEGER UNIQUE REFERENCES content(id) ON DELETE CASCADE,PRIMARY KEY(channel,day));
         CREATE TABLE IF NOT EXISTS content(
             id INTEGER PRIMARY KEY, title TEXT NOT NULL, channel TEXT NOT NULL,
             lang TEXT NOT NULL, body TEXT NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft'
         );
         """)
+
+BOLSA_TOPICS = [
+  [
+    "¿Qué compras con una acción?",
+    "Una acción representa una parte de una empresa. Tener el 10 % de sus acciones iguales no significa recibir el 10 % de sus ventas."
+  ],
+  [
+    "¿Una acción de 5 es más barata?",
+    "Mil acciones a 5 suman 5.000. Cincuenta a 50 suman 2.500. ¿Cuál empresa tiene mayor capitalización?"
+  ],
+  [
+    "¿Cuándo se cierra una operación?",
+    "Si el vendedor pide 101 y el comprador ofrece 99, ¿qué tendría que pasar para cerrar la operación?"
+  ],
+  [
+    "¿Bajar y subir un 10 % te deja igual?",
+    "Una caída del 10 % seguida de una subida del 10 % convierte 100 en 99. ¿Cuánto falta para recuperarse?"
+  ],
+  [
+    "¿Cómo se lee el par EUR/USD?",
+    "Si el euro pasa de 1,10 a 1,15 dólares, ¿cuánto cuestan ahora 100 euros antes de comisiones?"
+  ],
+  [
+    "¿Por qué empiezas con una diferencia?",
+    "Comprar a 101 y vender al instante a 100 deja una diferencia de una unidad. Esa diferencia se llama spread."
+  ],
+  [
+    "¿Accionista o prestamista?",
+    "Una acción representa propiedad y un bono representa deuda. ¿Conocías la diferencia?"
+  ],
+  [
+    "¿Acertar 8 de 10 es suficiente?",
+    "Ocho ganancias de 1 y dos pérdidas de 5 dejan un saldo de −2 antes de costos. ¿Qué dato pedirías al evaluar una señal?"
+  ],
+  [
+    "¿Cómo evaluar una estrategia?",
+    "Entrada, salida y riesgo. ¿Cuál de estas tres reglas te parece más difícil de definir en una simulación?"
+  ],
+  [
+    "¿Qué puede hacer un robot de trading?",
+    "Una alerta te informa. Una orden puede abrir una posición. Revisa los permisos antes de conectar un robot."
+  ],
+  [
+    "¿La IA puede leer un gráfico sin fechas?",
+    "Si faltan las fechas en el gráfico, ¿cómo podría una IA saber cuánto duró una tendencia?"
+  ],
+  [
+    "¿Cuánto cayó desde su punto más alto?",
+    "Pasar de 100 a 120 y luego a 90 implica una pérdida del 10 % desde el inicio y del 25 % desde el máximo."
+  ],
+  [
+    "¿Tu estrategia aprendió el pasado de memoria?",
+    "Prueba una estrategia en un periodo distinto del que usaste para ajustarla. ¿Cómo cambian los resultados?"
+  ],
+  [
+    "Aprende a invertir en la Bolsa de Valores desde cero",
+    "Con o sin experiencia previa, descubre cómo funcionan las acciones, las señales y la gestión del riesgo."
+  ]
+]
+
+def prepare_campaign(start,channels):
+    first=datetime.strptime(start,"%Y-%m-%d").date()
+    allowed=("Instagram","TikTok","YouTube","Facebook")
+    if not isinstance(channels,list) or not channels or any(ch not in allowed for ch in channels):
+        raise ValueError()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("CREATE TABLE IF NOT EXISTS campaign_items(channel TEXT,day INTEGER,content_id INTEGER UNIQUE REFERENCES content(id) ON DELETE CASCADE,PRIMARY KEY(channel,day))")
+        added=0
+        for day,(title,body) in enumerate(BOLSA_TOPICS,1):
+            for ch in allowed:
+                if ch not in channels or c.execute("SELECT 1 FROM campaign_items WHERE channel=? AND day=?",(ch,day)).fetchone(): continue
+                line=title+"\n\n"+body+"\n\nMasterclass gratuita en vivo de MarketNexus. "
+                if ch=="Facebook":
+                    line+="Reserva tu cupo aquí "+BASE_URL+"/masterclass?utm_source=facebook&utm_campaign=bolsa_%02d"%day
+                else:
+                    line+="Reserva tu cupo en el enlace del perfil."
+                line+="\n\nContenido educativo. Invertir implica riesgo de pérdida. #BolsaDeValores #MarketNexus"
+                date=(first+timedelta(days=day-1)).isoformat()
+                item=c.execute("INSERT INTO content(title,channel,lang,body,date,status) VALUES(?,?,'es',?,?,'draft')",(title,ch,line,date))
+                c.execute("INSERT INTO campaign_items VALUES(?,?,?)",(ch,day,item.lastrowid))
+                added+=1
+    return added
 
 def score(experience, topics, optin):
     return min(100, {"beginner":10,"intermediate":20,"advanced":30}[experience]+min(40,10*len(topics)) + (20 if optin else 0))
@@ -389,9 +473,9 @@ class Handler(BaseHTTPRequestHandler):
                     leads=[dict(r) for r in c.execute("SELECT id,name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,created,notes FROM leads ORDER BY created DESC")]
                     return self.response(200,{"leads":leads})
                 if p=="/api/admin/content":
-                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT * FROM content ORDER BY date,id")]})
+                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT c.*,i.day FROM content c LEFT JOIN campaign_items i ON i.content_id=c.id ORDER BY c.date,c.id")]})
                 if p=="/api/admin/outbox":
-                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT o.id,l.email,o.kind,o.due,o.state FROM outbox o JOIN leads l ON l.id=o.lead_id ORDER BY o.due DESC LIMIT 500")],"enabled":EMAIL_ENABLED})
+                    return self.response(200,{"items":[dict(r) for r in c.execute("SELECT o.id,l.email,o.kind,o.due,o.state FROM outbox o JOIN leads l ON l.id=o.lead_id ORDER BY o.due DESC LIMIT 500")],"enabled":EMAIL_ENABLED,"google":bool(EVENT_KEY and not EMAIL_ENABLED),"ready":event_ready()})
                 if p=="/api/admin/export":
                     rows=c.execute("SELECT name,email,country,lang,experience,topics,source,campaign,email_optin,confirmed,score,stage,consent_at,consent_version,created,notes FROM leads ORDER BY created DESC")
                     buf=io.StringIO(); w=csv.writer(buf); w.writerow([d[0] for d in rows.description]); w.writerows([[csv_safe(x) for x in row] for row in rows])
@@ -463,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200,{"ok":True},extra={"Set-Cookie":f"mn_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"+("; Secure" if SECURE else "")})
             if not p.startswith("/api/admin/"): return self.response(404,{"error":"No encontrado."})
             if not self.guard(): return
+            if p=="/api/admin/campaign":
+                return self.response(200,{"added":prepare_campaign(d.get("start",""),d.get("channels"))})
             if p=="/api/admin/logout":
                 c=SimpleCookie(self.headers.get("Cookie","")); SESSIONS.pop(c["mn_session"].value,None)
                 return self.response(200,{"ok":True},extra={"Set-Cookie":"mn_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})

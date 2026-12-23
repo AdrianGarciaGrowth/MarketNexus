@@ -88,3 +88,20 @@ class EventTests(unittest.TestCase):
         app.event_preferences(token,'unsubscribe')
         with app.db() as c:
             self.assertEqual(c.execute('select count(*) from whatsapp').fetchone()[0],0)
+
+    def test_campaign(self):
+        import json
+        path='/api/admin/campaign'
+        payload=dict(start='2027-01-25',channels=['Instagram','Facebook','YouTube','TikTok'])
+        self.assertEqual(self.request(path,payload)[0],401)
+        self.login()
+        self.assertEqual(self.request(path,{**payload,'channels':[]})[0],400)
+        for expected in [56,0]:
+            r=self.request(path,payload)
+            self.assertEqual(json.loads(r[1])['added'],expected)
+        rows=json.loads(self.request('/api/admin/content')[1])['items']
+        self.assertEqual(len(rows),56)
+        self.assertEqual(rows[-1]['date'],'2027-02-07')
+        self.assertEqual(len({(r['channel'],r['day']) for r in rows}),56)
+        self.assertTrue(all(r['status']=='draft' for r in rows))
+        self.assertEqual(sum('utm_source=facebook' in r['body'] for r in rows),14)
