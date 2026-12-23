@@ -185,11 +185,11 @@ def set_event(d):
 def event_message(r):
     pref=BASE_URL+"/preferences?event=1&token="+r["event_token"]
     if r["kind"]=="event_verify":
-        return "Confirma tu inscripción a la masterclass", "Confirma tu lugar en Trading desde cero. Si no lo solicitaste, ignora este mensaje.",pref,pref
+        return "Confirma tu inscripción a la masterclass", "Confirma tu lugar en la masterclass gratuita «Aprende a invertir en la Bolsa de Valores desde cero». Si no lo solicitaste, ignora este mensaje.",pref,pref
     with db() as c: event=c.execute("SELECT * FROM event_settings WHERE id=1").fetchone()
     if not event or event["starts"]<=now(): return None
     when=datetime.fromisoformat(event["starts"]).astimezone(timezone(timedelta(hours=-5))).strftime("%d/%m/%Y a las %H:%M")
-    return "Masterclass en vivo | Trading desde cero", "Tu clase gratuita será el "+when+" (hora de Bogotá, UTC-5). Enlace de acceso:",event["room"],pref
+    return "Masterclass en vivo | Bolsa de Valores desde cero", "La masterclass gratuita «Aprende a invertir en la Bolsa de Valores desde cero» será el "+when+" (hora de Bogotá, UTC-5). Enlace de acceso:",event["room"],pref
 
 def revoke(token):
     with db() as c:
