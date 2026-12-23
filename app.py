@@ -70,6 +70,9 @@ def init():
     with db() as c:
         c.executescript("""
         PRAGMA journal_mode=DELETE;
+        CREATE TABLE IF NOT EXISTS admin_access(
+            id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, verifier BLOB NOT NULL,
+            rounds INTEGER NOT NULL, generation INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS leads (
             id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
             country TEXT NOT NULL, lang TEXT NOT NULL, experience TEXT NOT NULL,
@@ -184,6 +187,26 @@ def prepare_campaign(start,channels):
                 c.execute("INSERT INTO campaign_items VALUES(?,?,?)",(ch,day,item.lastrowid))
                 added+=1
     return added
+
+def admin_record(c):
+    return c.execute("SELECT * FROM admin_access WHERE id=1").fetchone()
+
+def generation(row):
+    return row["generation"] if row else 0
+
+def password_matches(row, supplied):
+    if not isinstance(supplied,str) or len(supplied)>1024: return False
+    if row is None:
+        return len(PASSWORD)>=16 and hmac.compare_digest(supplied.encode(),PASSWORD.encode())
+    check=hashlib.pbkdf2_hmac("sha256",supplied.encode(),row["salt"],row["rounds"])
+    return hmac.compare_digest(check,row["verifier"])
+
+def store_password(c, password, previous):
+    salt=secrets.token_bytes(24)
+    rounds=600000
+    verifier=hashlib.pbkdf2_hmac("sha256",password.encode(),salt,rounds)
+    c.execute("INSERT OR REPLACE INTO admin_access VALUES(1,?,?,?,?)",
+              (salt,verifier,rounds,generation(previous)+1))
 
 def score(experience, topics, optin):
     return min(100, {"beginner":10,"intermediate":20,"advanced":30}[experience]+min(40,10*len(topics)) + (20 if optin else 0))
@@ -433,7 +456,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cookie=SimpleCookie(self.headers.get("Cookie",""))
             token=cookie["mn_session"].value
-            return SESSIONS.get(token,0)>time.time()
+            expiry,version=SESSIONS.get(token,(0,-1))
+            if expiry<=time.time(): return False
+            with db() as c: return generation(admin_record(c))==version
         except (KeyError,ValueError): return False
     def body(self):
         length=int(self.headers.get("Content-Length","0"))
@@ -539,14 +564,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200,{"ok":True})
             if p=="/api/admin/login":
                 if not self.rate("login",8,900): return self.response(429,{"error":"Intenta más tarde."})
-                if len(PASSWORD)<16 or not hmac.compare_digest(str(d.get("password","")).encode(), PASSWORD.encode()): return self.response(401,{"error":"Acceso incorrecto o no configurado."})
+                with db() as c: record=admin_record(c)
+                if not password_matches(record,d.get("password")): return self.response(401,{"error":"Acceso incorrecto o no configurado."})
                 token=secrets.token_urlsafe(32)
                 for k in list(SESSIONS):
-                    if SESSIONS[k]<time.time(): SESSIONS.pop(k,None)
-                SESSIONS[token]=time.time()+8*3600
+                    if SESSIONS.get(k,(0,-1))[0]<time.time(): SESSIONS.pop(k,None)
+                SESSIONS[token]=(time.time()+8*3600,generation(record))
                 return self.response(200,{"ok":True},extra={"Set-Cookie":f"mn_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"+("; Secure" if SECURE else "")})
             if not p.startswith("/api/admin/"): return self.response(404,{"error":"No encontrado."})
             if not self.guard(): return
+            if p=="/api/admin/password":
+                if not self.rate("password",6,900):
+                    return self.response(429,{"error":"Espera 15 minutos antes de volver a intentarlo."})
+                new=d.get("new")
+                if not isinstance(new,str) or not 16<=len(new)<=128 or new.strip()!=new or not new.isprintable():
+                    return self.response(400,{"error":"Usa entre 16 y 128 caracteres sin espacios al principio ni al final."})
+                if new!=d.get("repeat"):
+                    return self.response(400,{"error":"Las contraseñas nuevas no coinciden."})
+                with db() as c:
+                    c.execute("BEGIN IMMEDIATE")
+                    record=admin_record(c)
+                    if not password_matches(record,d.get("current")):
+                        return self.response(403,{"error":"La contraseña actual es incorrecta."})
+                    if new==d["current"] or new==PASSWORD:
+                        return self.response(400,{"error":"Elige una contraseña distinta de la actual y la inicial."})
+                    store_password(c,new,record)
+                SESSIONS.clear()
+                RATE.pop(("login",self.client_address[0]),None)
+                return self.response(200,{"ok":True},extra={"Set-Cookie":"mn_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"+("; Secure" if SECURE else "")})
             if p=="/api/admin/campaign":
                 return self.response(200,{"added":prepare_campaign(d.get("start",""),d.get("channels"))})
             if p=="/api/admin/logout":

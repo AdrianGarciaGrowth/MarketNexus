@@ -71,4 +71,44 @@ class AppTests(unittest.TestCase):
         with app.db() as c:c.execute("UPDATE leads SET updated='2020-01-01T00:00:00+00:00'")
         self.assertEqual(app.prune(),1)
 
+    def test_password_change(self):
+        path="/api/admin/password"
+        new="Solo para pruebas locales 2027"
+        data=dict(current=app.PASSWORD,new=new,repeat=new)
+        self.assertEqual(self.request(path,data)[0],401)
+        self.login()
+        original=self.client
+        self.client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.login()
+        self.assertEqual(self.request(path,data,False)[0],403)
+        for changes,status in [({"current":"wrong"},403),({"new":"short","repeat":"short"},400),
+                               ({"repeat":"wrong"},400),({"new":app.PASSWORD,"repeat":app.PASSWORD},400)]:
+            self.assertEqual(self.request(path,{**data,**changes})[0],status)
+        stale=app.SESSIONS.copy()
+        self.assertEqual(self.request(path,data)[0],200)
+        self.assertFalse(app.SESSIONS)
+        self.assertEqual(self.request("/api/admin/leads")[0],401)
+        self.client=original
+        app.SESSIONS.update(stale)
+        self.assertEqual(self.request("/api/admin/leads")[0],401)
+        app.init()
+        self.assertEqual(self.request("/api/admin/login",dict(password=app.PASSWORD))[0],401)
+        self.assertEqual(self.request("/api/admin/login",dict(password=new))[0],200)
+        self.assertEqual(self.request("/api/admin/leads")[0],200)
+        self.assertNotIn(new.encode(),app.DB.read_bytes())
+        other="Otra frase de pruebas diferente"
+        self.assertEqual(self.request(path,dict(current=new,new=other,repeat=other))[0],200)
+        self.assertEqual(self.request("/api/admin/login",dict(password=new))[0],401)
+        self.assertEqual(self.request("/api/admin/login",dict(password=other))[0],200)
+
+    def test_local_recovery(self):
+        import reset_admin
+        from unittest.mock import patch
+        self.login()
+        phrase="Recuperación con datos ficticios"
+        with patch.dict(os.environ,DATABASE_PATH=str(app.DB)),patch("sys.stdin.isatty",return_value=True),patch.object(reset_admin,"getpass",return_value=phrase):
+            reset_admin.main()
+        self.assertEqual(self.request("/api/admin/leads")[0],401)
+        self.assertEqual(self.request("/api/admin/login",dict(password=phrase))[0],200)
+
 if __name__=="__main__": unittest.main()

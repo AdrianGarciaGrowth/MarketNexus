@@ -139,3 +139,25 @@ scheduleForm.onsubmit=async e=>{
  e.preventDefault();
  try{await api('/api/admin/event',{starts:scheduleForm.elements.starts.value+':00-05:00',room:scheduleForm.elements.room.value});$('#error').textContent='Fecha y sala guardadas. Revisa la cola de avisos.';await eventList();await refreshEmail()}catch(e){error(e)}
 };
+
+const pwForm=$('#changePass');
+pwForm.onsubmit=async e=>{
+ e.preventDefault();
+ const feedback=$('#pwResult'),save=pwForm.querySelector('button');
+ const data=Object.fromEntries(new FormData(pwForm));
+ if(data.new!==data.repeat){feedback.textContent='Las contraseñas nuevas no coinciden.';return}
+ save.disabled=true;
+ feedback.textContent='Guardando…';
+ try{
+  await api('/api/admin/password',data);
+  pwForm.reset();
+  sessionStorage.setItem('mnChanged','1');location.reload();
+ }catch(err){feedback.textContent=err.message;save.disabled=false}
+};
+if(sessionStorage.getItem('mnChanged')==='1'){
+ $('#loginMsg').textContent='Contraseña actualizada. Inicia sesión con tu nueva contraseña.';
+ sessionStorage.removeItem('mnChanged');
+}
+$$('[data-page]').forEach(button=>button.addEventListener('click',()=>{
+ if(button.dataset.page!=='settings'){pwForm.reset();$('#pwResult').textContent=''}
+}));
