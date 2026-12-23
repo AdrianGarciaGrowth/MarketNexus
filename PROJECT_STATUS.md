@@ -22,3 +22,6 @@ La fecha del evento se configuró en producción para el lunes 28 de diciembre d
 Bolsa de Valores conserva la clave stocks y ahora aparece primero. Inversiones usa investments en el formulario, la validación y el CRM. La portada muestra una recreación del Charging Bull con tipografía HTML. Los botones responden al puntero y al toque, con indicador durante el registro y soporte para movimiento reducido.
 
 Ejecutar python -m unittest discover -s tests y node tests/event-status.js. Recargar la aplicación WSGI al actualizar la lista de intereses.
+
+## Portada integrada
+El formulario original comparte la portada del toro. En escritorio ocupa el lado azul y en móvil se superpone al borde inferior de la fotografía. Se conservan las opciones y la lógica de inscripción. Pasaron las 14 pruebas de Python y las comprobaciones de estados en JavaScript.
