@@ -15,7 +15,7 @@ async function action(action){
   if(eventMode){
    msg.textContent=action==='confirm'?'Correo confirmado. Para recibir el enlace, envía el mensaje por WhatsApp al +57 310 336 3830. ':'Inscripción cancelada.';
    if(action==='confirm'){
-    msg.append(Object.assign(document.createElement('a'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',textContent:'Abrir WhatsApp',target:'_blank',rel:'noopener noreferrer'}));
+    msg.append(Object.assign(document.createElement('a'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',textContent:'Pedir enlace por WhatsApp',target:'_blank',rel:'noopener noreferrer'}));
     yes.hidden=true;
    }
   }

@@ -20,10 +20,10 @@ form.onsubmit=async e=>{
  const item=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
  const resend=item('button','Solicitar otro correo');
  resend.type='button';
- const wa=Object.assign(item('a','Solicitar enlace por WhatsApp'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',target:'_blank',rel:'noopener noreferrer'});
+ const wa=Object.assign(item('a','Pedir enlace por WhatsApp'),{href:'https://wa.me/573103363830?text=Hola%2C%20me%20inscrib%C3%AD%20en%20la%20masterclass%20de%20MarketNexus.%20Quiero%20recibir%20el%20enlace%20por%20WhatsApp.',target:'_blank',rel:'noopener noreferrer'});
  const info=item('p','');
  info.setAttribute('role','status');
- form.replaceChildren(item('h2','1. Confirma tu correo'),item('p','Busca el mensaje de MarketNexus en '+d.email+'. Revisa también Spam y Promociones. Si aparece en Spam, márcalo como correo deseado. Abre el enlace y pulsa Confirmar.'),resend,info,item('h2','2. Escríbenos por WhatsApp'),item('p','Pulsa el enlace y envía el mensaje al +57 310 336 3830. Te compartiremos el acceso por ese chat cuando esté disponible.'),wa);
+ form.replaceChildren(item('h2','1. Confirma tu correo'),item('p','Busca el mensaje de MarketNexus en '+d.email+'. Revisa también Spam y Promociones. Si aparece en Spam, márcalo como correo deseado. Abre el enlace y pulsa Confirmar.'),resend,info,item('h2','2. Escríbenos por WhatsApp'),item('p','Envía el mensaje al +57 310 336 3830. Te compartiremos el acceso por ese chat cuando esté disponible.'),wa);
  function cooldown(){
    resend.disabled=true;
    const end=Date.now()+120000;

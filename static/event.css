@@ -6,3 +6,20 @@ select{min-width:0;max-width:100%;text-overflow:ellipsis}
 footer{overflow-wrap:anywhere}
 button{line-height:1.4}
 @media(max-width:760px){input:not([type=checkbox]),select{font-size:16px}main{padding-top:6px}}
+
+/* Acción principal tras el registro y la confirmación. */
+a[href^="https://wa.me/573103363830"] {
+  display:flex; align-items:center; justify-content:center; gap:12px;
+  width:100%; min-height:66px; padding:16px 14px; margin:20px 0 12px;
+  background:#25d366; color:#042515; border:1px solid #70f49c;
+  border-radius:15px; box-shadow:0 7px 24px #25d36638;
+  font:800 clamp(17px,2vw,20px)/1.25 system-ui,sans-serif;
+  text-decoration:none; text-align:center; overflow-wrap:anywhere;
+}
+a[href^="https://wa.me/573103363830"]::before {
+  content:""; flex:0 0 32px; height:32px;
+  background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='%23042515' stroke-width='2.3' d='M4 28l1.9-6A13 13 0 1 1 11 27Z'/%3E%3Cpath fill='%23042515' d='M10 9q-3 3 1 8t9 6q4 0 4-4l-5-2-2 2q-4-2-5-5l2-2-2-4Z'/%3E%3C/svg%3E");
+}
+a[href^="https://wa.me/573103363830"]:hover {background:#63ee94;text-decoration:none}
+a[href^="https://wa.me/573103363830"]:focus-visible {outline:3px solid white;outline-offset:5px}
+#form button[type="button"]{background:transparent;color:#c2d7e8;border:1px solid #527186;font-size:14px;padding:9px;margin-bottom:24px}

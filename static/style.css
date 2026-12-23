@@ -2,3 +2,18 @@
 
 .bars .h0{height:0%}.bars .h5{height:5%}.bars .h10{height:10%}.bars .h15{height:15%}.bars .h20{height:20%}.bars .h25{height:25%}.bars .h30{height:30%}.bars .h35{height:35%}.bars .h40{height:40%}.bars .h45{height:45%}.bars .h50{height:50%}.bars .h55{height:55%}.bars .h60{height:60%}.bars .h65{height:65%}.bars .h70{height:70%}.bars .h75{height:75%}.bars .h80{height:80%}.bars .h85{height:85%}.bars .h90{height:90%}.bars .h95{height:95%}.bars .h100{height:100%}
 .track .w0{width:0%}.track .w5{width:5%}.track .w10{width:10%}.track .w15{width:15%}.track .w20{width:20%}.track .w25{width:25%}.track .w30{width:30%}.track .w35{width:35%}.track .w40{width:40%}.track .w45{width:45%}.track .w50{width:50%}.track .w55{width:55%}.track .w60{width:60%}.track .w65{width:65%}.track .w70{width:70%}.track .w75{width:75%}.track .w80{width:80%}.track .w85{width:85%}.track .w90{width:90%}.track .w95{width:95%}.track .w100{width:100%}
+/* Acción principal tras el registro y la confirmación. */
+a[href^="https://wa.me/573103363830"] {
+  display:flex; align-items:center; justify-content:center; gap:12px;
+  width:100%; min-height:66px; padding:16px 14px; margin:20px 0 12px;
+  background:#25d366; color:#042515; border:1px solid #70f49c;
+  border-radius:15px; box-shadow:0 7px 24px #25d36638;
+  font:800 clamp(17px,2vw,20px)/1.25 system-ui,sans-serif;
+  text-decoration:none; text-align:center; overflow-wrap:anywhere;
+}
+a[href^="https://wa.me/573103363830"]::before {
+  content:""; flex:0 0 32px; height:32px;
+  background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='%23042515' stroke-width='2.3' d='M4 28l1.9-6A13 13 0 1 1 11 27Z'/%3E%3Cpath fill='%23042515' d='M10 9q-3 3 1 8t9 6q4 0 4-4l-5-2-2 2q-4-2-5-5l2-2-2-4Z'/%3E%3C/svg%3E");
+}
+a[href^="https://wa.me/573103363830"]:hover {background:#63ee94;text-decoration:none}
+a[href^="https://wa.me/573103363830"]:focus-visible {outline:3px solid white;outline-offset:5px}
