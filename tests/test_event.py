@@ -105,3 +105,12 @@ class EventTests(unittest.TestCase):
         self.assertEqual(len({(r['channel'],r['day']) for r in rows}),56)
         self.assertTrue(all(r['status']=='draft' for r in rows))
         self.assertEqual(sum('utm_source=facebook' in r['body'] for r in rows),14)
+
+    def test_investment_registration(self):
+        html=self.request('/masterclass')[1].decode()
+        self.assertIn('<select name="topic"><option value="stocks">Bolsa de Valores</option><option value="investments">Inversiones</option>',html)
+        with patch.object(app,'event_ready',return_value=True):
+            data={**self.lead(),'event':True,'topics':['investments']}
+            self.assertEqual(self.request('/api/event',data)[0],200)
+        with app.db() as c:
+            self.assertEqual(c.execute('select interests from webinar').fetchone()[0],'["investments"]')

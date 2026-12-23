@@ -44,7 +44,7 @@ def event_ready():
         return bool(row and time.time()-row[0]<1800)
 
 LANGS = {"es", "en", "pt"}
-TOPICS = {"forex", "stocks", "options", "automation", "technical", "brand", "business"}
+TOPICS = {"investments", "forex", "stocks", "options", "automation", "technical", "brand", "business"}
 STAGES = {"new", "engaged", "requested", "closed", "archived"}
 SESSIONS = {}
 RATE = defaultdict(list)

@@ -12,7 +12,7 @@ fetch('/api/event').then(r=>r.json()).then(data=>{
  if(data.open){submitButton.disabled=false;statusBox.textContent='Recibirás un correo para confirmar tu inscripción.'}
 }).catch(()=>statusBox.textContent='No pudimos consultar la disponibilidad. Vuelve a intentarlo.');
 form.onsubmit=async e=>{
- e.preventDefault();submitButton.disabled=true;
+ e.preventDefault();submitButton.disabled=true;submitButton.setAttribute("aria-busy","true");statusBox.textContent="Registrando tu solicitud…";
  const d=Object.fromEntries(new FormData(form)),q=new URLSearchParams(location.search);
  const topics=[form.elements.topic.value];
  if(d.business)topics.push('business');
@@ -50,4 +50,5 @@ form.onsubmit=async e=>{
    cooldown();
  };
  }catch{statusBox.textContent='No se pudo procesar tu solicitud. Inténtalo más tarde.';submitButton.disabled=false}
+ finally{submitButton.removeAttribute("aria-busy")}
 };

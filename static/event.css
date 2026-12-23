@@ -106,3 +106,35 @@ footer p{margin-top:12px;font-size:13px}
 }
 .desk{display:block;position:static;width:min(100%,400px);height:170px;margin-top:25px;border-radius:16px;object-position:center 50%}
 @container (max-width:920px){.desk{display:none}}
+
+/* Portada de la masterclass */
+.intro figure{flex:none;aspect-ratio:1.86;min-height:0;container-type:inline-size;box-shadow:0 20px 44px #0003}
+.intro figure:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#03131bf2, #03131b88 32%, transparent 64%)}
+.intro figcaption{position:absolute;z-index:1;left:6%;top:50%;transform:translateY(-50%);text-transform:uppercase;font:normal 9cqw/.95 Georgia,serif;letter-spacing:-.055em;color:#fff6e2}
+.intro figcaption:before{content:"";display:block;width:8cqw;height:2px;background:#edc588;margin-bottom:3cqw}
+.date{border-left:2px solid var(--mint);padding:6px 0 6px 14px}
+form{border:1px solid #c1dfdb;box-shadow:0 24px 64px #0004,0 0 0 5px #ffffff0c}
+form select{cursor:pointer;background-color:#f4f9f9}
+form select:hover{border-color:#148170}
+form button:not([type=button]),.jump{background:linear-gradient(115deg,#063c38,#08705d,#06423c);background-size:180% 100%;color:white;box-shadow:0 7px 18px #064b4026;border-radius:14px}
+.jump{padding:13px 22px;margin-top:10px;border:1px solid #51e5bd80}
+.wa{background:linear-gradient(110deg,#66f4ab,#32e375)}
+@media(prefers-reduced-motion:no-preference){
+ .wa,.jump,button,form select,form input,nav a{transition:transform .2s ease,box-shadow .25s,border-color .2s,background-position .45s,color .2s}
+ button span{display:inline-block;transition:transform .24s}
+ .intro img{transition:transform .8s ease}
+ @media(hover:hover){
+ .wa:hover,.jump:hover,form button:enabled:hover{transform:translateY(-2px);background-position:100% 50%;box-shadow:0 9px 25px #14b9944d}
+ button:enabled:hover span{transform:translateX(5px)}
+ .intro figure:hover img{transform:scale(1.035)}
+ }
+ .wa:active,.jump:active,form button:enabled:active{transform:scale(.98)}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+button[aria-busy=true]{cursor:progress;opacity:.88}
+button[aria-busy=true] span{display:none}
+button[aria-busy=true]:after{content:"";display:inline-block;vertical-align:middle;width:.85em;height:.85em;margin-left:10px;border:2px solid #fff6;border-top-color:white;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes loading{to{transform:rotate(1turn)}}
+ button[aria-busy=true]:after{animation:loading .8s linear infinite}
+}

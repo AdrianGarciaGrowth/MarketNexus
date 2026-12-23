@@ -1,6 +1,6 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 let leads=[],content=[],current=null,editingContent=null,config={};
-const labels={forex:"Forex",stocks:"Acciones",options:"Opciones",automation:"Automatización",technical:"Análisis técnico",brand:"Marca personal",business:"Marketing multinivel"};
+const labels={forex:"Forex",stocks:"Bolsa de Valores",investments:"Inversiones",options:"Opciones",automation:"Automatización",technical:"Análisis técnico",brand:"Marca personal",business:"Marketing multinivel"};
 const stages={new:"Nuevo",engaged:"Activo",requested:"Solicitó información",closed:"Cerrado",archived:"Archivado"};
 const names=new Intl.DisplayNames(["es"],{type:"region",fallback:"code"});
 function el(tag,text,cls){let n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}

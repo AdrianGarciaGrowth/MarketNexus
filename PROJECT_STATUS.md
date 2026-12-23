@@ -14,3 +14,11 @@ El formulario mostraba un error genérico y permitía reintentos tras el cierre.
 2. Validar la vista móvil y de escritorio, el alta de prueba, la confirmación en un buzón autorizado, el reenvío y WhatsApp.
 3. Revisar CRM, cola de envíos y copias de seguridad con acceso administrativo. No sustituir la base de producción.
 4. Publicar los cambios revisados, recargar PythonAnywhere y comprobar la versión servida.
+
+## 23 de diciembre · Masterclass y formulario
+
+La fecha del evento se configuró en producción para el lunes 28 de diciembre de 2026 a las 20:00 en Bogotá. Los avisos quedaron en cola. Falta confirmar entrega y agregar el enlace privado de la sala.
+
+Bolsa de Valores conserva la clave stocks y ahora aparece primero. Inversiones usa investments en el formulario, la validación y el CRM. La portada muestra una recreación del Charging Bull con tipografía HTML. Los botones responden al puntero y al toque, con indicador durante el registro y soporte para movimiento reducido.
+
+Ejecutar python -m unittest discover -s tests y node tests/event-status.js. Recargar la aplicación WSGI al actualizar la lista de intereses.

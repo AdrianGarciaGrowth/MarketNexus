@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const source=require('node:fs').readFileSync('static/event.js','utf8');
 async function test(code,expected,disabled){
- const button={},status={},form={elements:{country:{add(){}},topic:{value:'stocks'}},querySelector:()=>button};
+ const button={setAttribute(){},removeAttribute(){}},status={},form={elements:{country:{add(){}},topic:{value:'stocks'}},querySelector:()=>button};
  const ctx={document:{querySelector:s=>s==='#form'?form:s==='#status'?status:{}},
  location:{search:''},Option:class{},FormData:class extends Map{constructor(){super()}},URLSearchParams,
  fetch:async(url,opts)=>opts?{status:code,ok:false}:{json:async()=>({open:true})}};
