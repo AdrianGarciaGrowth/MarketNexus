@@ -1,5 +1,25 @@
 const codes="AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW".split(" ");
 if(location.search.includes('preview=mobile'))document.body.classList.add('mobile-preview');
+// Abrir la portada aunque el navegador conserve la posición de la inscripción.
+if(typeof window!=='undefined' && (window.matchMedia('(max-width:920px)').matches || document.body.classList.contains('mobile-preview'))){
+ if(location.hash==='#form')history.replaceState(history.state,'',location.pathname+location.search);
+ if(!location.hash){
+  history.scrollRestoration='manual';
+  let interacted=false;
+  for(const event of ['pointerdown','keydown','wheel','touchstart']){
+   window.addEventListener(event,()=>{interacted=true},{once:true,passive:true});
+  }
+  const start=()=>{if(!interacted && !location.hash)window.scrollTo({top:0,behavior:'instant'})};
+  start();
+  window.addEventListener('pageshow',start,{once:true});
+ }
+}
+function colombiaSchedule(iso){
+ const date=new Date(iso),timeZone='America/Bogota';
+ const day=date.toLocaleDateString('es-CO',{timeZone,weekday:'long',day:'numeric',month:'long',year:'numeric'});
+ const hour=date.toLocaleTimeString('en-US',{timeZone,hour:'numeric',minute:'2-digit',hour12:true});
+ return [day[0].toUpperCase()+day.slice(1),hour];
+}
 const form=document.querySelector('#form'),statusBox=document.querySelector('#status'),submitButton=form.querySelector('button');
 const countries=new Intl.DisplayNames(['es'],{type:'region'});
 form.elements.country.add(new Option('Selecciona tu país',''));
@@ -7,7 +27,13 @@ codes.map(c=>[countries.of(c),c]).sort((a,b)=>a[0].localeCompare(b[0],'es')).for
 fetch('/api/event').then(r=>r.json()).then(data=>{
  if(data.controller)document.querySelector('#owner').textContent=data.controller;
  const contact=document.querySelector('footer a');contact.textContent=data.contact;contact.href='mailto:'+data.contact;
- if(data.starts)document.querySelector('#when').textContent=new Date(data.starts).toLocaleString('es',{dateStyle:'full',timeStyle:'long'})+'. ';
+ if(data.starts){
+  const [day,hour]=colombiaSchedule(data.starts);
+  const date=document.createElement('time'),clock=document.createElement('strong'),zone=document.createElement('span');
+  date.dateTime=data.starts;date.textContent=day;
+  clock.textContent=hour;zone.textContent='Hora de Colombia';
+  document.querySelector('#when').replaceChildren(date,clock,zone);
+ }
  if(!data.open)statusBox.textContent='Inscripciones cerradas por el momento.';
  if(data.open){submitButton.disabled=false;statusBox.textContent='Recibirás un correo para confirmar tu inscripción.'}
 }).catch(()=>statusBox.textContent='No pudimos consultar la disponibilidad. Vuelve a intentarlo.');
@@ -52,3 +78,4 @@ form.onsubmit=async e=>{
  }catch{statusBox.textContent='No se pudo procesar tu solicitud. Inténtalo más tarde.';submitButton.disabled=false}
  finally{submitButton.removeAttribute("aria-busy")}
 };
+

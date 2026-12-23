@@ -25,3 +25,6 @@ Ejecutar python -m unittest discover -s tests y node tests/event-status.js. Reca
 
 ## Portada integrada
 El formulario original comparte la portada del toro. En escritorio ocupa el lado azul y en móvil se superpone al borde inferior de la fotografía. Se conservan las opciones y la lógica de inscripción. Pasaron las 14 pruebas de Python y las comprobaciones de estados en JavaScript.
+
+## Horario y navegación móvil
+Se destaca la masterclass gratuita y se muestra el horario de America/Bogota con bandera, independientemente de la zona del visitante. En móvil se elimina el fragmento #form al abrir y se evita restaurar el desplazamiento inicial. Los enlaces internos siguen funcionando. Pruebas locales con TZ=Asia/Tokyo y 14 pruebas de Python correctas.

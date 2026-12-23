@@ -183,3 +183,35 @@ button[aria-busy=true]:after{content:"";display:inline-block;vertical-align:midd
  .hero form button{font-size:16px;padding-inline:6px}
 }
 @container (max-width:360px){.top .wa{padding:10px;font-size:13px}.logo{font-size:17px}}
+
+/* Horario de Bogotá y acceso gratuito */
+.hero .kicker{flex-wrap:wrap;gap:10px;letter-spacing:.07em;font-size:clamp(12px,1.3cqw,17px)}
+.hero .kicker:before{display:none}
+.kicker strong{background:#63f1cc;color:#031e26;border-radius:7px;padding:7px 12px;font-weight:850}
+.kicker span{display:flex;align-items:center;gap:7px;font-size:.78em;color:white}
+.kicker span:before{content:"";width:7px;height:7px;border-radius:50%;background:#62efc7}
+.hero .date{border:1px solid #eec87866;border-radius:14px;background:#071927cc;padding:13px 16px;width:100%;gap:12px;align-items:flex-start}
+.hero .date svg{color:#f5cf89;margin-top:3px}
+#when{display:flex;gap:5px 14px;align-items:center;flex-wrap:wrap;line-height:1.3}
+#when time{flex:1 0 100%;font-size:clamp(17px,1.6cqw,22px);font-weight:700}
+#when strong{color:#ffdc97;font-size:clamp(24px,2.2cqw,31px);letter-spacing:-.03em}
+#when span{display:flex;align-items:center;gap:7px;color:#f5fbff;font-size:15px}
+#when span:before{content:"";width:24px;height:16px;border-radius:3px;background:linear-gradient(#ffcd00 50%,#1454ab 50% 75%,#e52c43 75%);box-shadow:0 0 0 1px #ffffff30}
+.hero .jump{background-image:linear-gradient(110deg,#68f6d3,#41dbb6,#a4ffe7);color:#06272b;text-align:center;width:100%}
+@container (max-width:480px){
+ .hero .date{padding:12px;gap:0}
+ .hero .date svg{display:none}
+ #when{column-gap:10px}
+ #when span{font-size:13px}
+ #when time{font-size:16px}
+ .hero .kicker{font-size:11.5px;gap:8px}
+ .kicker strong{padding:7px 9px}
+}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes liveDot{50%{box-shadow:0 0 0 5px #63f1cc36}}
+ @keyframes cueDown{50%{transform:translateY(3px)}}
+ @keyframes freeCta{50%{background-position:100% 50%;box-shadow:0 0 20px #4de2c342}}
+ .kicker span:before{animation:liveDot 1.5s 3}
+ .jump span{display:inline-block;animation:cueDown 1.25s 3}
+ .hero .jump,.hero form button:not([type=button]):enabled:not(:hover){animation:freeCta 2s 2}
+}

@@ -14,3 +14,13 @@ async function test(code,expected,disabled){
  assert.equal(button.disabled,disabled);
 }
 Promise.all([test(409,/cerradas/,true),test(503,/cerradas/,true),test(429,/intentos/,false),test(500,/procesar/,false)]).catch(e=>{console.error(e);process.exitCode=1});
+
+const preview={document:{querySelector:()=>({elements:{country:{add(){}}},querySelector:()=>({})})},
+ location:{pathname:'/masterclass',search:'?utm_source=demo',hash:'#form'},
+ history:{replaceState(state,title,url){assert.equal(url,'/masterclass?utm_source=demo');preview.location.hash=''}},
+ window:{matchMedia:()=>({matches:true}),addEventListener(){},scrollTo({top}){preview.top=top}},
+ Option:class{},fetch:()=>new Promise(()=>{})};
+vm.runInNewContext(source,preview);
+assert.equal(preview.top,0);
+assert.equal(preview.history.scrollRestoration,'manual');
+assert.deepEqual([...preview.colombiaSchedule('2026-12-29T01:00:00+00:00')],['Lunes, 28 de diciembre de 2026','8:00 PM']);
